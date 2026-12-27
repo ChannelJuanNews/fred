@@ -35,7 +35,7 @@ fred phone +15555550100                                 # text with him over iMe
 fred connect                                            # let Claude Code sessions give him jobs
 ```
 
-Or use the window: chats and jobs are on the left, and the open one fills the middle. **Run as a job** lets you pick the folder Fred works in.
+Or use the window: chats and jobs are on the left, and the open one fills the middle. **Run as a job** lets you pick the folder Fred works in. Right-click a chat or job, or use its ⋯ button, to delete it.
 
 `fred help` lists every command.
 
@@ -93,6 +93,7 @@ Settings live in `config.json`. Restart Fred after changing it. The main ones:
 - Every AI except Claude runs in a macOS sandbox. It can write in the job's folder, but not change Fred or start programs outside the sandbox.
 - Claude runs in Claude Code's `auto` permission mode, without that sandbox.
 - Email and calendar invitations go to the owner only. Gmail, Calendar and Drive work only with Claude.
+- Deleting a chat or job erases its messages, Fred's temporary files and the AI tool's own record of it on this Mac. Files in your folders are never touched, and a temporary folder with pictures, documents, videos or a repository in it goes to the Trash instead. What the AI company keeps on its servers follows its own policy.
 - Texting uses a separate helper, so Full Disk Access is never given to Fred's jobs.
 
 ## Develop
@@ -105,6 +106,7 @@ make install && bin/fred install
 | Path | What it is |
 | --- | --- |
 | `src/fred.cpp` | jobs, routines and conversation |
+| `src/forget.cpp` | deleting what the AI tools keep about a job |
 | `src/engine.cpp` | one adapter per AI, and the sandbox |
 | `src/server.cpp`, `src/mcp.cpp` | the local API and the tools offered to AIs |
 | `src/net.cpp` | the network of Freds: finding, joining, encryption, files |

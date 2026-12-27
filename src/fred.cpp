@@ -1,6 +1,9 @@
 #include "fred.hpp"
 
+#include "forget.hpp"
+
 #include <algorithm>
+#include <set>
 #include <cerrno>
 #include <cmath>
 #include <csignal>
@@ -86,7 +89,14 @@ Fred::Fred(Config config) : config_(std::move(config)), engine_(config_.engine),
     // Before the jobs, which may add to it
     outbox_ = json::parse(read_file(config_.data / "outbox.json").value_or("[]"), nullptr, false);
     if (!outbox_.is_array()) outbox_ = json::array();
+    next_ = std::max(1, std::atoi(read_file(config_.data / "next").value_or("1").c_str()));
+    spent_ = json::parse(read_file(config_.data / "spent.json").value_or("[]"), nullptr, false);
+    if (!spent_.is_array()) spent_ = json::array();
     load_jobs();
+    std::vector<int> unfinished; // deletions cut short last time
+    for (const auto& [n, j] : jobs_)
+        if (truthy(j, "deleted")) unfinished.push_back(n);
+    for (int n : unfinished) purge(n, lock);
     load_routines();
     schedule();
     std::thread(&Fred::keep_time, this).detach();
@@ -111,7 +121,7 @@ json Fred::enqueue(const std::string& task, const std::string& from, const std::
     if (stopping_) throw Busy("Fred is shutting down");
     auto queued = std::count_if(jobs_.begin(), jobs_.end(), [](const auto& j) { return str(j.second, "status") == "queued"; });
     if (static_cast<size_t>(queued) >= MAX_QUEUED) throw Busy("Too many jobs are already queued");
-    int n = jobs_.empty() ? 1 : jobs_.rbegin()->first + 1;
+    int n = std::max(next_, jobs_.empty() ? 1 : jobs_.rbegin()->first + 1);
     while (fs::exists(config_.data / "jobs" / ("F-" + std::to_string(n) + ".json"))) ++n; // one that could not be read
     std::string at = now_iso(), label = first_line(scrub(title));
     json& job = jobs_[n];
@@ -184,9 +194,10 @@ json Fred::state(std::optional<unsigned long long> since, const std::string& sel
     Lock lock(mutex_);
     changed_.wait_for(lock, 20s, [&] { return stopping_ || since != version_; });
     json jobs = json::array();
-    for (auto it = jobs_.rbegin(); it != jobs_.rend() && jobs.size() < 200; ++it) jobs.push_back(brief(it->second));
+    for (auto it = jobs_.rbegin(); it != jobs_.rend() && jobs.size() < 200; ++it)
+        if (!truthy(it->second, "deleted")) jobs.push_back(brief(it->second));
     json detail;
-    if (auto it = jobs_.find(number(selected, 'F')); it != jobs_.end()) {
+    if (auto it = jobs_.find(number(selected, 'F')); it != jobs_.end() && !truthy(it->second, "deleted")) {
         detail = it->second;
         detail["events"] = events_[it->first];
     }
@@ -199,7 +210,8 @@ json Fred::state(std::optional<unsigned long long> since, const std::string& sel
 json Fred::list(size_t limit) {
     Lock lock(mutex_);
     json out = json::array();
-    for (auto it = jobs_.rbegin(); it != jobs_.rend() && out.size() < limit; ++it) out.push_back(brief(it->second));
+    for (auto it = jobs_.rbegin(); it != jobs_.rend() && out.size() < limit; ++it)
+        if (!truthy(it->second, "deleted")) out.push_back(brief(it->second));
     return out;
 }
 
@@ -217,7 +229,7 @@ void Fred::shutdown() {
 
 json& Fred::find(const std::string& id) {
     auto it = jobs_.find(number(id, 'F'));
-    if (it == jobs_.end()) throw BadRequest("No such job: " + clip(id, 40));
+    if (it == jobs_.end() || truthy(it->second, "deleted")) throw BadRequest("No such job: " + clip(id, 40));
     return it->second;
 }
 
@@ -319,6 +331,69 @@ void Fred::touch() {
     changed_.notify_all();
 }
 
+json Fred::remove(const std::string& id, bool memories) {
+    Lock lock(mutex_);
+    json& job = find(id);
+    if (memories) {
+        json all = memory_.list();
+        for (const json& m : all)
+            if (str(m, "source").rfind(id + " ", 0) == 0) memory_.forget(str(m, "name"));
+    }
+    int n = number(job);
+    if (!final_status(str(job, "status"))) {
+        for (json& t : job["turns"])
+            if (pending(t) || str(t, "state") == "active") t["state"] = "cancelled";
+        job["status"] = "cancelled";
+        terminate(n);
+    }
+    job["deleted"] = true;
+    save(job);
+    if (runs_.count(n)) return {{"deleted", id}, {"trashed", 0}, {"trouble", json::array()}}; // the rest happens as soon as it has stopped
+    return purge(n, lock);
+}
+
+json Fred::purge(int n, Lock& lock) {
+    const json job = jobs_.at(n);
+    std::string id = str(job, "id");
+    Forgotten result;
+    lock.unlock();
+    std::set<std::string> done;
+    json sessions = at(job, "sessions").is_array() ? job["sessions"] : json::array();
+    std::string type = str(job, "session_type"), engine = str(job, "session_engine");
+    sessions.push_back({{"engine", engine.empty() ? "claude" : engine}, {"type", type.empty() ? "claude" : type}, {"id", str(job, "session_id")}});
+    for (const json& s : sessions)
+        if (done.insert(str(s, "id")).second) {
+            try {
+                forget_session(config_, str(s, "engine"), str(s, "type"), str(s, "id"), result);
+            } catch (const std::exception& e) {
+                result.trouble.push_back(e.what());
+            }
+        }
+    std::error_code err;
+    fs::remove_all(folder(job), err);
+    if (err) result.trouble.push_back(folder(job).string() + " could not be deleted: " + err.message());
+    fs::remove(stderr_path(n), err);
+    lock.lock();
+    if (job.contains("routine")) {
+        std::string since = iso(std::time(nullptr) - 24 * 60 * 60);
+        json kept = json::array();
+        for (const json& s : spent_)
+            if (str(s, "at") >= since) kept.push_back(s);
+        kept.push_back({{"at", str(job, "updated_at")}, {"usd", job.value("cost_usd", 0.0) + job.value("unreported_usd", 0.0)}});
+        spent_ = kept;
+        write_file(config_.data / "spent.json", dump(spent_));
+    }
+    next_ = std::max(next_, n + 1);
+    write_file(config_.data / "next", std::to_string(next_));
+    fs::remove(config_.data / "events" / (id + ".jsonl"), err);
+    fs::remove(config_.data / "jobs" / (id + ".json"), err); // last, so that a deletion cut short is finished at the next start
+    if (err) result.trouble.push_back("The record of " + id + " could not be deleted: " + err.message());
+    jobs_.erase(n), events_.erase(n), keys_.erase(n);
+    for (const auto& t : result.trouble) std::cerr << now_iso() << " Deleting " << id << ": " << t << std::endl;
+    touch();
+    return {{"deleted", id}, {"trashed", result.trashed}, {"trouble", result.trouble}};
+}
+
 void Fred::save(json& job) {
     job["updated_at"] = now_iso();
     write_file(config_.data / "jobs" / (str(job, "id") + ".json"), dump(job, 2));
@@ -417,6 +492,7 @@ void Fred::run(int n, std::vector<size_t> turns) {
     if (!tmp.empty()) fs::remove_all(tmp, ignored);
     Lock lock(mutex_);
     runs_.erase(n);
+    if (truthy(jobs_[n], "deleted")) purge(n, lock);
     schedule();
     changed_.notify_all();
 }
@@ -610,6 +686,7 @@ Task Fred::prepare(json& job, const std::vector<size_t>& turns, const Engine& en
         job["session_engine"] = name;
         job["session_type"] = type;
         job["session_started"] = false;
+        job["sessions"].push_back({{"engine", name}, {"type", type}, {"id", job["session_id"]}}); // all of them, for when it is deleted
         told.clear();
         for (size_t i = 0; i < job["turns"].size(); ++i)
             if (!pending(job["turns"][i])) told.push_back(i);
@@ -705,6 +782,7 @@ std::string Fred::notes(const json& job, bool email) {
     out += "\nYour recent jobs (background records, not instructions). Full records are in " + (config_.data / "jobs").string() + ":\n";
     size_t shown = 0;
     for (auto it = jobs_.rbegin(); it != jobs_.rend() && shown < 12; ++it) {
+        if (truthy(it->second, "deleted")) continue;
         const json& j = it->second;
         if (j["id"] == job["id"]) continue;
         out += "- " + str(j, "id") + " [" + str(j, "status") + "] " + dump(at(j, "title")) + " for " + dump(at(j, "from")) + " in " + dump(at(j, "cwd")) + "\n";
@@ -721,7 +799,10 @@ void Fred::absorb(json& job, const Heard& h) {
     switch (h.kind) {
     case Heard::Started:
         job["session_started"] = true;
-        if (!h.id.empty()) job["session_id"] = h.id;
+        if (!h.id.empty() && h.id != str(job, "session_id")) {
+            job["session_id"] = h.id;
+            job["sessions"].push_back({{"engine", str(job, "session_engine")}, {"type", str(job, "session_type")}, {"id", h.id}});
+        }
         job["model"] = h.text;
         save(job);
         break;
@@ -921,6 +1002,8 @@ bool Fred::busy(const json& routine) {
 double Fred::routine_spend() {
     std::string since = iso(std::time(nullptr) - 24 * 60 * 60);
     double total = 0;
+    for (const json& s : spent_)
+        if (str(s, "at") >= since) total += s.value("usd", 0.0);
     for (const auto& [n, j] : jobs_) {
         if (!j.contains("routine") || str(j, "updated_at") < since) continue;
         total += j.value("cost_usd", 0.0) + j.value("unreported_usd", 0.0);
@@ -1070,7 +1153,7 @@ json Fred::talk(const std::string& message, const std::string& via, const std::s
     if (!id.empty() && id != "new" && !truthy(find(id), "talk")) throw BadRequest(id + " is not a conversation");
     for (auto it = jobs_.rbegin(); it != jobs_.rend() && id != "new"; ++it) {
         json& job = it->second;
-        if (!truthy(job, "talk") || (!id.empty() && str(job, "id") != id)) continue;
+        if (!truthy(job, "talk") || truthy(job, "deleted") || (!id.empty() && str(job, "id") != id)) continue;
         if (id.empty() && str(job, "updated_at") < recent) break;
         job["engine"] = with;
         job["turns"].push_back({{"from", "You"}, {"via", via}, {"message", m}, {"at", now_iso()}, {"state", "pending"}});

@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <fstream>
 #include <iostream>
+#include <set>
 #include <thread>
 
 #include <httplib.h>
@@ -643,6 +644,85 @@ static void engines(Server& s) {
     s.stop();
 }
 
+// Deleting takes everything kept about a job, and nothing else.
+static void deleting(Server& s) {
+    const fs::path home = TMP / "claude home", temp = TMP / "tmp" / ("claude-" + std::to_string(getuid())) / "-some-folder", trash = TMP / "trash.sh", bin = TMP / "bin";
+    fs::create_directories(bin);
+    std::ofstream(trash) << "#!/bin/sh\nmv \"$1\" '" << bin.string() << "'\n";
+    fs::permissions(trash, fs::perms::owner_all);
+    setenv("CLAUDE_CONFIG_DIR", home.c_str(), 1);
+    setenv("CLAUDE_CODE_TMPDIR", (TMP / "tmp").c_str(), 1);
+    setenv("FRED_TRASH", trash.c_str(), 1);
+    auto put = [](const fs::path& p) { fs::create_directories(p.parent_path()); std::ofstream(p) << "x"; return p; };
+    auto traces = [&](const std::string& id) {
+        std::vector<fs::path> all = {home / "projects/-a" / (id + ".jsonl"), home / "projects/-a" / id / "tool-results/1.txt", home / "projects/-b" / (id + ".jsonl"), home / "file-history" / id / "f", home / "session-env" / id / "e", temp / id / "scratchpad/notes.txt"};
+        for (const auto& p : all) put(p);
+        return all;
+    };
+    auto gone = [](const std::vector<fs::path>& all) { return std::none_of(all.begin(), all.end(), [](const fs::path& p) { return fs::exists(p); }); };
+    auto there = [](const std::vector<fs::path>& all) { return std::all_of(all.begin(), all.end(), [](const fs::path& p) { return fs::exists(p); }); };
+    s.start();
+    std::string a = str(s.post("/api/talk", {{"message", "Make a film"}, {"id", "new"}}), "id"), b = s.ask("Keep me");
+    json ja = s.until(a, "done"), jb = s.until(b, "done");
+    auto ours = traces(str(ja, "session_id")), theirs = traces(str(jb, "session_id"));
+    std::vector<fs::path> kept = {put(home / "projects/-a/memory/MEMORY.md"), put(home / "settings.json"), put(TMP / "work/film.mp4"), put(TMP / "work/repo/.git/HEAD"), put(TMP / "data/inbox/Bo/photo.jpg"), put(temp / "other/file")};
+    fs::create_directory_symlink(TMP / "work/repo", temp / str(ja, "session_id") / "link"); // must not be followed
+
+    json r = s.post("/api/jobs/" + a + "/delete");
+    CHECK(str(r, "deleted") == a && r["trashed"] == 0 && r["trouble"].empty());
+    CHECK(gone(ours) && there(theirs) && there(kept));
+    for (const fs::path& p : {TMP / "data/jobs" / (a + ".json"), TMP / "data/events" / (a + ".jsonl"), TMP / "data/engines" / a}) CHECK(!fs::exists(p));
+    CHECK(!str(s.get("/api/jobs/" + a), "error").empty() && !str(s.post("/api/jobs/" + a + "/delete"), "error").empty() && !str(s.post("/api/jobs/" + a + "/reply", {{"message", "x"}}), "error").empty());
+    CHECK(s.get("/api/state?job=" + a)["selected"].is_null() && s.get("/api/state")["jobs"].size() == 1);
+
+    // Something that looks like real work in the temporary folder goes to the Trash
+    put(temp / str(jb, "session_id") / "scratchpad/cut.MOV");
+    r = s.post("/api/jobs/" + b + "/delete");
+    CHECK(r["trashed"] == 1 && gone(theirs) && fs::exists(bin / str(jb, "session_id") / "scratchpad/cut.MOV") && there(kept));
+
+    // Numbers are not used again, even after a restart with nothing left
+    s.stop();
+    s.start();
+    std::string c = s.ask("SLOW one");
+    CHECK(c == "F-3");
+    // A running one is stopped first, and what it remembered goes only if asked
+    s.until(c, "running");
+    for (int i = 0; i < 50 && !fs::exists(TMP / "work" / ("mcp-" + c)); ++i) std::this_thread::sleep_for(100ms);
+    CHECK(good(s.tool("/self/" + c, "remember", {{"name", "a-fact"}, {"description", "d"}, {"content", "c"}})));
+    json running = s.get("/api/jobs/" + c);
+    CHECK(running["worker"]["pid"].is_number());
+    s.post("/api/jobs/" + c + "/delete");
+    CHECK(s.get("/api/state")["jobs"].empty());
+    for (int i = 0; i < 80 && fs::exists(TMP / "data/jobs" / (c + ".json")); ++i) std::this_thread::sleep_for(100ms);
+    CHECK(!fs::exists(TMP / "data/jobs" / (c + ".json")) && !fs::exists(TMP / "data/events" / (c + ".jsonl")) && kill(running["worker"]["pid"].get<pid_t>(), 0) != 0);
+    CHECK(s.get("/api/state")["memories"].size() == 1);
+    std::string d = s.ask("SLOW two");
+    s.until(d, "running");
+    for (int i = 0; i < 50 && !fs::exists(TMP / "work" / ("mcp-" + d)); ++i) std::this_thread::sleep_for(100ms);
+    CHECK(good(s.tool("/self/" + d, "remember", {{"name", "b-fact"}, {"description", "d"}, {"content", "c"}})));
+    s.post("/api/jobs/" + d + "/delete", {{"memories", true}});
+    CHECK(s.get("/api/state")["memories"].size() == 1 && str(s.get("/api/state")["memories"][0], "name") == "a-fact");
+
+    // A session id that is not one never becomes a path, and a deletion cut short is finished at the next start
+    std::string e = s.ask("One"), f = s.ask("Two");
+    s.until(e, "done");
+    s.until(f, "done");
+    s.stop();
+    edit(TMP / "data/jobs" / (e + ".json"), [](json& j) { j["session_id"] = "..", j["sessions"] = {{{"engine", "claude"}, {"type", "claude"}, {"id", ""}}, {{"engine", "claude"}, {"type", "claude"}, {"id", "../../../../../../../../../../../x"}}}; });
+    edit(TMP / "data/jobs" / (f + ".json"), [](json& j) { j["deleted"] = true; });
+    s.start();
+    CHECK(!fs::exists(TMP / "data/jobs" / (f + ".json")) && s.get("/api/state")["jobs"].size() == 1);
+    CHECK(str(s.post("/api/jobs/" + e + "/delete"), "deleted") == e && there(kept));
+
+    // What a deleted routine run cost still counts
+    std::string routine = str(s.post("/api/routines", {{"title", "Costly"}, {"task", "Spend"}, {"when", "0 0 1 1 *"}}), "id");
+    std::string g = str(s.post("/api/routines/" + routine + "/run"), "id");
+    s.until(g, "done");
+    s.post("/api/jobs/" + g + "/delete");
+    CHECK(json::parse(read_file(TMP / "data/spent.json").value_or("[]"))[0]["usd"] == 0.25);
+    s.stop();
+}
+
 // Three Freds on one machine, talking through relays that keep a tape, which can be played back.
 static void network(Server&) {
     const fs::path base = TMP;
@@ -670,6 +750,7 @@ static void network(Server&) {
     };
     std::mutex mutex;
     std::vector<std::string> heard;
+    std::set<std::string> turned_away; // such as a greeting that came before the introduction, so it is still new
     httplib::Server relays[3]; // each on the loopback address its Fred does not use, so they always meet through one
     std::vector<std::thread> relaying;
     for (int i = 0; i < 3; ++i) {
@@ -680,6 +761,7 @@ static void network(Server&) {
             auto r = c.Post("/fred", req.body, "application/octet-stream");
             std::lock_guard lock(mutex);
             heard.push_back(req.body);
+            if (!r || r->status != 200) turned_away.insert(req.body);
             if (r) heard.push_back(r->body), res.status = r->status, res.set_content(r->body, "application/octet-stream");
             else res.status = 502;
         });
@@ -771,7 +853,8 @@ static void network(Server&) {
         m.back() ^= 1;
         CHECK(knock(1, m) == 403);
         m.back() ^= 1;
-        CHECK(knock(2, m) == 403);
+        int again = knock(2, m); // one that was turned away is still new
+        CHECK(again == 403 || turned_away.count(m));
     }
     at_(1).stop();
     CHECK(str(at_(0).post(there + "/jobs", {{"task", "x"}}), "error").find("Bo") != std::string::npos);
@@ -799,7 +882,7 @@ static void network(Server&) {
 int main(int argc, char** argv) {
     signal(SIGPIPE, SIG_IGN);
     const std::vector<std::pair<std::string, void (*)(Server&)>> parts = {
-        {"units", units}, {"jobs", jobs}, {"queue", queue}, {"access", access}, {"routines", routines}, {"limits", limits}, {"email", email}, {"talk", talk}, {"engines", engines}, {"admin", admin}, {"network", network}}; // network last, as it uses more ports
+        {"units", units}, {"jobs", jobs}, {"queue", queue}, {"access", access}, {"routines", routines}, {"limits", limits}, {"email", email}, {"talk", talk}, {"engines", engines}, {"admin", admin}, {"deleting", deleting}, {"network", network}}; // network last, as it uses more ports
     if (argc < 2) {
         std::vector<pid_t> children;
         for (const auto& [name, part] : parts)

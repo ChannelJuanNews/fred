@@ -24,6 +24,7 @@ const char* const USAGE = R"(Usage:
   fred use ENGINE                            make one the default, e.g. claude, codex, gemini, opencode
   fred key NAME                              save an API key, e.g. GEMINI_API_KEY
   fred status                                recent jobs
+  fred delete F-7                            delete a job or chat and everything kept about it
   fred open                                  open his window
   fred routines                              jobs Fred starts himself
   fred routine add "when" "task" [folder]    when: "0 9 * * mon-fri" or "2027-01-31T09:00", local time
@@ -132,6 +133,15 @@ public:
                 std::printf("%s %-12s %-24s %s\n", truthy(e, "default") ? "*" : " ", str(e, "name").c_str(), truthy(e, "ready") ? "installed" : "not installed", plain(e, "model").c_str());
                 if (!truthy(e, "ready")) std::printf("               %s\n", str(e, "hint").c_str());
             }
+            return 0;
+        }
+        if (cmd == "delete" && !arg(1).empty()) {
+            if (arg(1).size() < 3 || arg(1).rfind("F-", 0) != 0 || arg(1).find_first_not_of("0123456789", 2) != std::string::npos) throw Failure("Give its number, such as F-7. fred status lists them");
+            json r = post("/api/jobs/" + arg(1) + "/delete", json::object());
+            std::cout << "Deleted " << arg(1) << "\n";
+            if (at(r, "trashed").is_number() && r["trashed"].get<int>() > 0) std::cout << "Its temporary folder had files you may want, so that is in the Trash\n";
+            if (at(r, "trouble").is_array())
+                for (const json& t : r["trouble"]) std::cout << clip(scrub(t.is_string() ? t.get<std::string>() : ""), 400) << "\n";
             return 0;
         }
         if (cmd == "use" && !arg(1).empty()) {

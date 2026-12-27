@@ -4,7 +4,7 @@
 CXX      := clang++
 CXXFLAGS := -std=c++20 -O2 -g -Wall -Wextra -Wshadow -MMD -MP -Isrc -isystem third_party -isystem third_party/monocypher $(EXTRA)
 B        ?= build
-CORE     := util when memory process engine mac net fred mcp server
+CORE     := util when memory process engine forget mac net fred mcp server
 OBJECTS  := $(CORE:%=$(B)/%.o) $(B)/monocypher.o
 
 $(B)/fred: $(B)/main.o $(OBJECTS)

@@ -62,6 +62,9 @@ public:
     // Goes on with the conversation `id`, or a "new" one, or with neither the latest if it is recent
     json talk(const std::string& message, const std::string& via, const std::string& id = "", const std::string& engine = "");
 
+    // Deletes a job or conversation and everything kept about it, stopping it first. What it made in real folders stays.
+    json remove(const std::string& id, bool memories = false);
+
     // Texts to the owner, collected and sent by fred-texts.
     json text_owner(const std::string& job_id, const std::string& message);
     json next_text();
@@ -96,6 +99,8 @@ private:
     std::condition_variable changed_, wake_;
     unsigned long long version_ = 0;
     std::map<int, json> jobs_; // by number, so F-7 is jobs_[7]
+    int next_ = 1;                // the next number, so that a deleted job's is never used again
+    json spent_ = json::array();  // by routine jobs that were deleted, as it still counts towards the daily limit
     std::map<int, std::deque<json>> events_;
     std::map<int, Run> runs_;
     std::map<int, std::string> keys_; // never written to disk, where a job could read another's
@@ -110,6 +115,7 @@ private:
     bool stopping_ = false;
 
     void load_jobs();
+    json purge(int n, Lock& lock); // lets go of the lock while files are removed
     void load_routines();
 
     json& find(const std::string& id);         // (locked)

@@ -197,6 +197,7 @@ void routes(httplib::Server& http, Fred& fred, Mcp& mcp, const Config& config) {
     });
     http.Get(R"(/api/jobs/(F-\d+))", [&](const Request& req, Response& res) { send(res, 200, fred.job(req.matches[1])); });
     http.Post(R"(/api/jobs/(F-\d+)/cancel)", [&](const Request& req, Response& res) { send(res, 200, fred.cancel(req.matches[1])); });
+    http.Post(R"(/api/jobs/(F-\d+)/delete)", [&](const Request& req, Response& res) { send(res, 200, fred.remove(req.matches[1], truthy(body(req), "memories"))); });
     http.Post(R"(/api/jobs/(F-\d+)/reply)", [&](const Request& req, Response& res) {
         json b = body(req);
         send(res, 200, fred.reply(req.matches[1], str(b, "message"), from(b), via(b), str(b, "engine")));
