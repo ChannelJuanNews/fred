@@ -964,6 +964,94 @@ json Fred::notify_owner(const std::string& job_id, const std::string& message) {
     return {{"sent", true}};
 }
 
+// ---------------------------------------------------------------- acting as root
+
+json Fred::run_as_admin(const std::string& job_id, const std::string& command, const std::string& reason) {
+    std::string c = text_arg(command, "command"), why = clip(first_line(text_arg(reason, "reason")), 200);
+    // The owner approves what they can read, so nothing may be cut off, hidden or spread over many lines.
+    if (c.size() > 400) throw BadRequest("Keep the command under 400 characters, so the owner can read all of it. Split the work into several commands");
+    if (!std::all_of(c.begin(), c.end(), [](char x) { return x >= ' ' && x <= '~'; })) throw BadRequest("Use one line of plain ASCII text");
+    if (c.find("   ") != std::string::npos) throw BadRequest("Do not pad the command with spaces");
+    Lock lock(mutex_);
+    json& job = find(job_id);
+    int n = number(job);
+    auto it = runs_.find(n);
+    if (it == runs_.end() || str(job, "status") != "running") throw BadRequest("Only a running job can ask for this");
+    if (it->second.refused) throw BadRequest("The owner already said no during this run. Do not ask again; put what is needed in your report");
+    if (admin_.state == "waiting" && admin_.number) throw BadRequest("Another request is still waiting for the owner. Get its result first");
+    admin_ = {admin_.number + 1, n, c, "waiting", ""};
+    event(job, "note", "Asked to run as administrator: " + c);
+    std::string from = str(job, "from");
+    std::string prompt = "Fred wants to run this as administrator:\n\n" + c + "\n\nHis reason: " + why + "\nJob " + str(job, "id") + ", from " + (from == "You" ? "you" : clip(from, 60)) + ".";
+    std::thread(&Fred::ask_owner, this, admin_, prompt).detach();
+    return admin_state(lock, n, admin_.number);
+}
+
+json Fred::admin_result(const std::string& job_id, int wanted) {
+    Lock lock(mutex_);
+    return admin_state(lock, number(find(job_id)), wanted);
+}
+
+json Fred::admin_state(Lock& lock, int job, int wanted) {
+    if (admin_.number != wanted || admin_.job != job) throw BadRequest("There is no such request, or its result is gone");
+    changed_.wait_for(lock, 45s, [&] { return stopping_ || admin_.number != wanted || admin_.state != "waiting"; });
+    if (admin_.number != wanted) throw BadRequest("Its result is gone");
+    json out = {{"request", wanted}, {"state", admin_.state}, {"output", admin_.output}};
+    if (admin_.state == "waiting") out["output"] = "Not finished. The owner may not have answered yet. Call admin_result with this request number";
+    return out;
+}
+
+void Fred::ask_owner(AdminAsk ask, const std::string& prompt) {
+    std::string state = "failed", output;
+    fs::path errors = config_.data / "admin.stderr";
+    try {
+        const char* own = std::getenv("FRED_OSASCRIPT"); // a stand-in, for the tests
+        // The command and prompt are arguments, never script source.
+        Child child = spawn_worker({own ? own : "/usr/bin/osascript", "-e", "on run argv", "-e",
+                                    "do shell script (item 1 of argv) with prompt (item 2 of argv) with administrator privileges without altering line endings",
+                                    "-e", "end run", "--", ask.command, prompt},
+                                   {"PATH=/usr/bin:/bin:/usr/sbin:/sbin", std::string("HOME=") + (std::getenv("HOME") ? std::getenv("HOME") : "/")}, "/", errors.string());
+        child.in.close();
+        int status = 0;
+        bool stopped = false;
+        auto until = Clock::now() + 15min;
+        while (true) {
+            char buf[8192];
+            ssize_t got;
+            while ((got = read(child.out.get(), buf, sizeof buf)) > 0)
+                if (output.size() < 1'000'000) output.append(buf, static_cast<size_t>(got));
+            if (waitpid(child.pid, &status, WNOHANG) == child.pid) {
+                while ((got = read(child.out.get(), buf, sizeof buf)) > 0) output.append(buf, static_cast<size_t>(got));
+                break;
+            }
+            if (!stopped) {
+                Lock lock(mutex_);
+                // Nobody would read the answer, so take the box off the screen.
+                if (stopping_ || !runs_.count(ask.job) || str(jobs_[ask.job], "status") != "running" || Clock::now() > until) {
+                    stopped = true;
+                    kill(-child.pid, SIGKILL);
+                }
+            }
+            std::this_thread::sleep_for(100ms);
+        }
+        std::string trouble = strip(read_file(errors).value_or(""));
+        if (stopped) output += "\nStopped waiting. If the owner had already approved it, the command may still have run or be running, so check";
+        else if (WIFEXITED(status) && WEXITSTATUS(status) == 0) state = "done";
+        else if (trouble.ends_with("(-128)")) state = "refused", output = "The owner said no";
+        else output += (output.empty() ? "" : "\n") + trouble;
+    } catch (const std::exception& e) {
+        output = e.what();
+    }
+    std::error_code ignored;
+    fs::remove(errors, ignored);
+    Lock lock(mutex_);
+    if (admin_.number == ask.number) admin_.state = state, admin_.output = last_chars(scrub(output), 20'000);
+    if (auto it = runs_.find(ask.job); it != runs_.end() && state == "refused") it->second.refused = true;
+    if (auto it = jobs_.find(ask.job); it != jobs_.end())
+        event(it->second, state == "done" ? "note" : "error", state == "done" ? "Ran as administrator: " + ask.command : state == "refused" ? "The owner did not allow: " + ask.command : "Did not work as administrator: " + ask.command);
+    changed_.notify_all();
+}
+
 // ---------------------------------------------------------------- talking with the owner
 
 json Fred::talk(const std::string& message, const std::string& via) {

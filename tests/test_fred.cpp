@@ -495,6 +495,50 @@ static void talk(Server& s) {
     s.stop();
 }
 
+// Acting as root, with a stand-in for osascript: nothing here runs as root or shows a box.
+static void admin(Server& s) {
+    fs::path script = TMP / "osascript", asked = TMP / "asked.txt";
+    std::ofstream(script) << "#!/bin/sh\nwhile [ \"$1\" != -- ]; do shift; done\nprintf '%s\\n%s\\n' \"$2\" \"$3\" >> '" << asked.string() << "'\n"
+        "case $2 in *REFUSE*) echo '0:1: execution error: User canceled. (-128)' >&2; exit 1;; *BREAK*) echo 'execution error: no such thing (3)' >&2; exit 1;; *WAIT*) sleep 4803;; esac\necho \"did $2\"\n";
+    fs::permissions(script, fs::perms::owner_all);
+    setenv("FRED_OSASCRIPT", script.c_str(), 1);
+    s.start();
+    auto call = [&](const std::string& id, const char* name, const json& args) {
+        json r = s.tool("/self/" + id, name, args);
+        return good(r) ? json::parse(str(r["content"][0], "text")) : json();
+    };
+    std::string a = s.ask("SLOW a");
+    s.until(a, "running");
+    for (int i = 0; i < 50 && !fs::exists(TMP / "work" / ("mcp-" + a)); ++i) std::this_thread::sleep_for(100ms);
+    json r = call(a, "run_as_admin", {{"command", "/usr/bin/true 'x' \"$HOME\""}, {"reason", "Because"}});
+    CHECK(str(r, "state") == "done" && str(r, "output") == "did /usr/bin/true 'x' \"$HOME\"\n");
+    std::string seen = read_file(asked).value_or("");
+    CHECK(seen.find("Because") != std::string::npos && seen.find("Job " + a) != std::string::npos);
+    CHECK(str(call(a, "run_as_admin", {{"command", "BREAK"}, {"reason", "x"}}), "state") == "failed");
+    CHECK(call(a, "run_as_admin", {{"command", "ls\nrm -rf x"}, {"reason", "x"}}).is_null());
+    CHECK(call(a, "run_as_admin", {{"command", "ls                    ; rm x"}, {"reason", "x"}}).is_null());
+    CHECK(call(a, "run_as_admin", {{"command", std::string(401, 'x')}, {"reason", "x"}}).is_null());
+    CHECK(call(a, "run_as_admin", {{"command", "ls"}}).is_null());
+    CHECK(str(call(a, "run_as_admin", {{"command", "REFUSE"}, {"reason", "x"}}), "state") == "refused");
+    CHECK(call(a, "run_as_admin", {{"command", "ls"}, {"reason", "again"}}).is_null()); // no means no
+    CHECK(call(a, "mac_status", json::object())["busiest"].size() > 3);
+    CHECK(s.get("/api/mac")["disk_total_gb"].get<double>() > 1 && s.get("/api/mac")["memory_used_gb"].get<double>() > 0);
+    // Cancelling the job takes the box away, and other jobs cannot see its result
+    std::string b = s.ask("SLOW b");
+    s.until(b, "running");
+    for (int i = 0; i < 50 && !fs::exists(TMP / "work" / ("mcp-" + b)); ++i) std::this_thread::sleep_for(100ms);
+    std::thread waiting([&] { call(b, "run_as_admin", {{"command", "WAIT"}, {"reason", "x"}}); });
+    std::this_thread::sleep_for(700ms);
+    CHECK(std::system("/usr/bin/pgrep -f '^sleep 4803' >/dev/null") == 0);
+    CHECK(call(a, "admin_result", {{"request", 4}}).is_null());
+    s.post("/api/jobs/" + b + "/cancel");
+    waiting.join();
+    std::this_thread::sleep_for(300ms);
+    CHECK(std::system("/usr/bin/pgrep -f '^sleep 4803' >/dev/null") != 0);
+    CHECK(call(b, "run_as_admin", {{"command", "ls"}, {"reason", "x"}}).is_null()); // it is over
+    s.stop();
+}
+
 // Feeds a recorded run of the real program to an engine.
 struct Replay {
     std::vector<Heard> heard;
@@ -593,7 +637,7 @@ static void engines(Server& s) {
 int main(int argc, char** argv) {
     signal(SIGPIPE, SIG_IGN);
     const std::vector<std::pair<std::string, void (*)(Server&)>> parts = {
-        {"units", units}, {"jobs", jobs}, {"queue", queue}, {"access", access}, {"routines", routines}, {"limits", limits}, {"email", email}, {"talk", talk}, {"engines", engines}};
+        {"units", units}, {"jobs", jobs}, {"queue", queue}, {"access", access}, {"routines", routines}, {"limits", limits}, {"email", email}, {"talk", talk}, {"engines", engines}, {"admin", admin}};
     if (argc < 2) {
         std::vector<pid_t> children;
         for (const auto& [name, part] : parts)

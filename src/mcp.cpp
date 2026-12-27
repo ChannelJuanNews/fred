@@ -1,5 +1,7 @@
 #include "mcp.hpp"
 
+#include "mac.hpp"
+
 namespace {
 json text(const char* description) { return {{"type", "string"}, {"description", description}}; }
 
@@ -49,6 +51,12 @@ const json& tools_for_himself() {
               {"cwd", text("Absolute path of the folder to work in.")}},
              json::array({"title", "task", "when"})),
         tool("remove_routine", "Delete a routine. Only remove one the owner created if the owner asks.", {{"id", ROUTINE}}, json::array({"id"})),
+        tool("mac_status", "How this Mac is doing: free disk space, memory, load, battery, uptime, and the busiest programs.", json::object(), json::array(), true),
+        tool("run_as_admin", "Run one shell command as root on this Mac. macOS shows the owner the command and your reason and asks for their password, so only use it when root is really needed, and ask for one clear step at a time.",
+             {{"command", text("One line for /bin/sh, up to 400 characters, with full paths. The owner must be able to tell from this line alone what it does, so never hide steps in a script.")},
+              {"reason", text("One plain sentence saying why.")}},
+             json::array({"command", "reason"})),
+        tool("admin_result", "Wait for a run_as_admin request that had not finished.", {{"request", {{"type", "integer"}, {"description", "Its request number."}}}}, json::array({"request"}), true),
         tool("notify_owner", "Show the owner a notification on this Mac. Use it only for something they need to know or decide soon.",
              {{"message", text("One or two plain sentences, up to 240 characters.")}}, json::array({"message"})),
         tool("text_owner", "Text the owner's phone. Use it when the owner asked for a text, or needs to know something soon and may be away from this Mac.",
@@ -143,6 +151,9 @@ json Mcp::for_himself(const std::string& name, const json& a, const std::string&
     if (name == "remove_routine") return slice(fred_.remove_routine(str(a, "id")), {"id", "title"});
     if (name == "text_owner") return fred_.text_owner(id, str(a, "message"));
     if (name == "start_job" && truthy(job, "talk")) return report(fred_.delegate(str(a, "task"), "Fred, for you", "talk", str(a, "title"), str(a, "cwd"), str(job, "engine")));
+    if (name == "mac_status") return mac_status(true);
+    if (name == "run_as_admin") return fred_.run_as_admin(id, str(a, "command"), str(a, "reason"));
+    if (name == "admin_result") return fred_.admin_result(id, at(a, "request").is_number_integer() ? a["request"].get<int>() : 0);
     if (name == "notify_owner") return fred_.notify_owner(id, str(a, "message"));
     throw BadRequest("Unknown tool: " + clip(name, 60));
 }

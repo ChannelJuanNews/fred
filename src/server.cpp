@@ -9,6 +9,7 @@
 #include <unistd.h>
 
 #include "fred.hpp"
+#include "mac.hpp"
 #include "mcp.hpp"
 
 namespace {
@@ -129,6 +130,7 @@ void routes(httplib::Server& http, Fred& fred, Mcp& mcp, const Config& config) {
         json b = body(req);
         send(res, 200, fred.reply(req.matches[1], str(b, "message"), from(b), via(b), str(b, "engine")));
     });
+    http.Get("/api/mac", [](const Request&, Response& res) { send(res, 200, mac_status(false)); });
     http.Get("/api/engines", [&](const Request&, Response& res) { send(res, 200, fred.engines()); });
     http.Post("/api/engine", [&](const Request& req, Response& res) { send(res, 200, fred.use_engine(str(body(req), "engine"))); });
 

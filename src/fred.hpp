@@ -52,6 +52,11 @@ public:
     // Shows the owner a macOS notification on behalf of a running job.
     json notify_owner(const std::string& job_id, const std::string& message);
 
+    // Runs a command as root, if the owner types their password into the box macOS shows. Waits up to 45 seconds;
+    // after that, ask for the result by its number.
+    json run_as_admin(const std::string& job_id, const std::string& command, const std::string& reason);
+    json admin_result(const std::string& job_id, int number);
+
     // Conversation with the owner, by voice or text: one ongoing job, renewed after a long silence.
     json talk(const std::string& message, const std::string& via);
 
@@ -74,7 +79,14 @@ private:
         bool interrupting = false, timed_out = false, killed = false;
         std::vector<std::pair<pid_t, long long>> family; // as it was when stopping began
         int notices = 0;
+        bool refused = false; // the owner said no to running something as root
         std::optional<Clock::time_point> stopping_since;
+    };
+
+    // One request to do something as root. There is never more than one box on screen.
+    struct AdminAsk {
+        int number = 0, job = 0;
+        std::string command, state = "waiting", output;
     };
 
     const Config config_;
@@ -90,6 +102,7 @@ private:
     json outbox_ = json::array();
     std::time_t heard_from_texts_ = std::time(nullptr);
     std::deque<std::time_t> texted_; // when recent texts were queued
+    AdminAsk admin_;
     std::string reading_trouble_, sending_trouble_;
     Memory memory_;
     bool stopping_ = false;
@@ -117,6 +130,9 @@ private:
     std::string phone() const;
     bool queue_text(const std::string& text); // (locked)
     void save_outbox() const;                 // (locked)
+
+    void ask_owner(AdminAsk ask, const std::string& prompt); // the thread that waits for the password box
+    json admin_state(Lock& lock, int job, int number);
 
     void keep_time();       // the thread that starts routines
     void start_due();       // (locked)

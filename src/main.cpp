@@ -24,7 +24,7 @@ const char* const USAGE = R"(Usage:
   fred use ENGINE                            make one the default, e.g. claude, codex, gemini, opencode
   fred key NAME                              save an API key, e.g. GEMINI_API_KEY
   fred status                                recent jobs
-  fred open                                  open the dashboard
+  fred open                                  open his window
   fred routines                              jobs Fred starts himself
   fred routine add "when" "task" [folder]    when: "0 9 * * mon-fri" or "2027-01-31T09:00", local time
   fred routine run|pause|resume|remove R-1
@@ -113,7 +113,7 @@ public:
         if (cmd == "start") return start();
         if (cmd == "stop") return stop();
         if (cmd == "status") return status();
-        if (cmd == "open") return run({"open", url_}, true);
+        if (cmd == "open") return run({"open", !separate_ && ours(app()) ? app().string() : url_}, true);
         if (cmd == "install") return install();
         if (cmd == "uninstall") return uninstall();
         if (cmd == "connect") return run({"claude", "mcp", "add", "--scope", "user", "--transport", "http", "fred", "http://127.0.0.1:" + std::to_string(config_.port) + "/mcp"}, true);
@@ -402,6 +402,24 @@ private:
 )";
     }
 
+    static fs::path app() { return home() / "Applications/Fred.app"; }
+    static bool ours(const fs::path& app) { return read_file(app / "Contents/Info.plist").value_or("").find("com.fred.window") != std::string::npos; }
+
+    // Outside Fred's folder, so opening the window needs no permission to read it.
+    void install_app() const {
+        fs::path from = config_.root / "bin/Fred.app";
+        if (!ours(from)) return;
+        if (fs::exists(app()) && !ours(app())) throw Failure(app().string() + " is a different app, so it was left alone");
+        run({"/usr/bin/defaults", "write", "com.fred.window", "port", "-int", std::to_string(config_.port)});
+        if (read_file(from / "Contents/MacOS/Fred") != read_file(app() / "Contents/MacOS/Fred")) { // a new copy has to ask for the microphone again
+            std::error_code err;
+            fs::create_directories(app().parent_path(), err);
+            fs::remove_all(app(), err);
+            if (run({"/usr/bin/ditto", from.string(), app().string()}) != 0) throw Failure("Could not put Fred in " + app().parent_path().string());
+        }
+        std::cout << "His window is " << app().string() << ". Open it from there, or run: fred open\n";
+    }
+
     int install() const {
         if (separate_) throw Failure("Unset FRED_DATA, FRED_PORT and FRED_CONFIG first");
         const json state = pid() && answering() ? get("/api/state") : json::object();
@@ -424,6 +442,7 @@ private:
         load();
         wait_until_up();
         if (loaded(TEXTS)) run({"/bin/launchctl", "kickstart", "-k", service(TEXTS)}); // it may be a new version
+        install_app();
         std::cout << "He starts at login and comes back if he crashes. Log: " << log().string() << "\n";
         std::string path = std::string(":") + (std::getenv("PATH") ? std::getenv("PATH") : "") + ":";
         if (path.find(":" + link().parent_path().string() + ":") == std::string::npos)
@@ -440,6 +459,7 @@ private:
         fs::remove(plist(TEXTS), err);
         for (const char* f : {"phone", "texts.last", "outbox.json"}) fs::remove(config_.data / f, err);
         fs::remove(plist(), err);
+        if (ours(app())) fs::remove_all(app(), err);
         if (fs::is_symlink(link(), err)) fs::remove(link(), err);
         std::cout << "Fred no longer starts at login. His files are still in " << config_.root.string() << "\n";
         return 0;

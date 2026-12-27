@@ -6,7 +6,8 @@ The main agent on this Mac. Fred takes jobs, runs them with whichever AI you cho
 
 - **Any AI:** Claude Code, Codex, Gemini CLI, OpenCode, or any command-line program. Choose per job, and switch partway through without losing the history.
 - **Memory and routines:** he saves facts that later jobs need, and runs jobs on a schedule.
-- **Reachable:** a dashboard with voice, iMessage, the command line, and MCP for other Claude Code sessions.
+- **Looks after the Mac:** he checks disk, memory and updates, and fixes what he can. Anything that needs root shows you the command in a macOS password box first.
+- **Reachable:** his own window, by voice or typing, plus iMessage, the command line, and MCP for other Claude Code sessions.
 
 ## Set up
 
@@ -16,7 +17,7 @@ You need macOS, Apple's command line tools (`xcode-select --install`), and at le
 cp config.example.json config.json
 make install
 bin/fred install     # starts him at login and puts `fred` on your PATH
-fred open            # opens the dashboard
+fred open            # opens his window, also in ~/Applications
 ```
 
 If macOS asks whether `fred` may use a folder, click **Allow**. He waits until you do, and it can ask again after each update.
@@ -69,6 +70,7 @@ Settings live in `config.json`. Restart Fred after changing it. The main ones:
 ## Safety
 
 - The server only accepts connections from this Mac.
+- Root commands run only after you type your password, one command at a time. Fred never sees the password.
 - Every AI except Claude runs in a macOS sandbox. It can write in the job's folder, but not change Fred or start programs outside the sandbox.
 - Claude runs in Claude Code's `auto` permission mode, without that sandbox.
 - Email and calendar invitations go to the owner only. Gmail, Calendar and Drive work only with Claude.
@@ -87,7 +89,9 @@ make install && bin/fred install
 | `src/engine.cpp` | one adapter per AI, and the sandbox |
 | `src/server.cpp`, `src/mcp.cpp` | the local API and the tools offered to AIs |
 | `src/texts.cpp` | the iMessage helper |
-| `public/index.html` | the dashboard |
+| `src/mac.cpp` | the health check for this Mac |
+| `app/` | the Mac app: a window with speech recognition |
+| `public/index.html` | what the window shows |
 | `data/` | jobs, memories and routines (not in Git) |
 
 Uses [nlohmann/json](https://github.com/nlohmann/json) and [cpp-httplib](https://github.com/yhirose/cpp-httplib), both included in `third_party/`.
