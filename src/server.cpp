@@ -6,12 +6,15 @@
 
 #include <httplib.h>
 #include <sys/socket.h>
+#include <sys/wait.h>
 #include <unistd.h>
 
 #include "fred.hpp"
 #include "mac.hpp"
 #include "mcp.hpp"
 #include "net.hpp"
+#include "process.hpp"
+#include "update.hpp"
 
 namespace {
 using httplib::Request;
@@ -171,6 +174,46 @@ void network_routes(httplib::Server& http, Net& net) {
     http.Post(path, pass);
 }
 
+// Updating is done by a separate process, because it replaces and restarts this one.
+void start_update(const Config& config, const char* how) {
+    static std::mutex one;
+    static pid_t last = 0;
+    std::lock_guard hold(one);
+    if (last && waitpid(last, nullptr, WNOHANG) == 0) return; // still at it
+    last = spawn_daemon({executable_path().string(), "update", how}, "/", (config.data / "update.log").string());
+}
+
+void update_routes(httplib::Server& http, const Config& config) {
+    http.Get("/api/update", [&, version = release_version(config)](const Request&, Response& res) {
+        json s = update_status(config);
+        s["version"] = version;
+        s["source"] = from_source(config);
+        s["auto"] = auto_update(config);
+        send(res, 200, s);
+    });
+    http.Post("/api/update/auto", [&](const Request& req, Response& res) { set_auto_update(config, truthy(body(req), "on")); send(res, 200, json::object()); });
+    http.Post("/api/update/now", [&](const Request&, Response& res) {
+        if (from_source(config)) throw BadRequest("This Fred runs from his source code, so he does not download updates");
+        note_update(config, {{"state", "checking"}, {"problem", ""}});
+        start_update(config, "--window");
+        send(res, 200, json::object());
+    });
+}
+
+// Looks for a new version every six hours, and installs it when nothing is running.
+void keep_up_to_date(const Config& config, Fred& fred) {
+    if (!std::getenv("FRED_DATA")) std::this_thread::sleep_for(std::chrono::minutes(2)); // let him settle after starting
+    std::time_t tried = 0;
+    for (;; std::this_thread::sleep_for(std::chrono::seconds(30))) {
+        const json s = update_status(config);
+        const std::time_t now = std::time(nullptr), checked = at(s, "checked_at").is_number_integer() ? s["checked_at"].get<std::time_t>() : 0;
+        bool waiting = str(s, "state") == "waiting", due = auto_update(config) && std::llabs(now - checked) >= 6 * 60 * 60;
+        if (!(waiting || due) || fred.working() || std::llabs(now - tried) < 60) continue;
+        tried = now;
+        start_update(config, waiting && !auto_update(config) ? "--window" : "--auto");
+    }
+}
+
 void routes(httplib::Server& http, Fred& fred, Mcp& mcp, const Config& config) {
     http.Get("/", [page = config.root / "public" / "index.html"](const Request&, Response& res) {
         auto html = read_file(page);
@@ -254,6 +297,7 @@ int serve(const Config& config) {
     network_routes(http, net);
     net.start([&](const Net::Request& r) { return answer(fred, config, r); }, [&] { return fred.working(); });
     routes(http, fred, mcp, config);
+    update_routes(http, config);
     self_routes(self, fred, mcp);
     const fs::path pidfile = config.data / "fred.pid";
     write_file(pidfile, std::to_string(getpid()));
@@ -266,6 +310,7 @@ int serve(const Config& config) {
         http.stop();
     }).detach();
     std::thread([&] { self.listen_after_bind(); }).detach();
+    if (!from_source(config)) std::thread([&] { keep_up_to_date(config, fred); }).detach();
 
     std::cout << now_iso() << " Fred is at http://localhost:" << config.port << std::endl;
     bool ok = http.listen_after_bind();

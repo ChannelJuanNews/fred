@@ -9,12 +9,15 @@
 #include <thread>
 
 #include <httplib.h>
+#include <CommonCrypto/CommonDigest.h>
+#include <monocypher.h>
 #include <sqlite3.h>
 #include <sys/wait.h>
 #include <unistd.h>
 
 #include "engine.hpp"
 #include "process.hpp"
+#include "update.hpp"
 #include "util.hpp"
 #include "when.hpp"
 
@@ -729,6 +732,118 @@ static void deleting(Server& s) {
     s.stop();
 }
 
+// An installed Fred, in a folder of his own, and releases in another.
+static void updates(Server& s) {
+    CHECK(newer("1.0.1", "1.0.0") && newer("1.10.0", "1.9.9") && newer("2.0.0", "1.99.99") && !newer("1.0.0", "1.0.0") && !newer("1.0.0", "1.0.1") && !newer("", "1.0.0") && !newer("1.x.0", "1.0.0") && !newer("1..2", "0.0.1") && !newer("-1.2.3", "0.0.1"));
+    const fs::path root = TMP / "home/.fred", releases = TMP / "releases";
+    uint8_t seed[32] = {7}, secret[64], open[32], seed2[32] = {8}, wrong[64], other[32];
+    crypto_eddsa_key_pair(secret, open, seed);
+    crypto_eddsa_key_pair(wrong, other, seed2);
+    auto hex = [](const uint8_t* b, size_t n) { std::string out; char two[3]; for (size_t i = 0; i < n; ++i) std::snprintf(two, sizeof two, "%02x", b[i]), out += two; return out; };
+    auto put = [](const fs::path& p, const std::string& text) { fs::create_directories(p.parent_path()); std::ofstream(p) << text; };
+    auto fill = [&](const fs::path& dir, const std::string& version) {
+        fs::create_directories(dir / "bin/Fred.app");
+        for (const char* f : {"fred", "fred-texts"}) fs::copy_file(BUILD / f, dir / "bin" / f, fs::copy_options::overwrite_existing);
+        for (const char* f : {"PERSONA.md", ".persona", "public/index.html", "public/fred.js", "config.example.json"}) put(dir / f, version);
+        put(dir / "VERSION", version + "\n");
+    };
+    auto publish = [&](const std::string& version, const std::function<void(const fs::path&)>& change = {}, const uint8_t* key = nullptr) {
+        const fs::path dir = releases / "make";
+        fs::remove_all(releases);
+        fill(dir / "fred", version);
+        if (change) change(dir / "fred");
+        std::string file = "fred-" + version + ".tar.gz";
+        CHECK(std::system(("tar -C '" + dir.string() + "' -czf '" + (releases / file).string() + "' fred").c_str()) == 0);
+        std::string all = *read_file(releases / file);
+        uint8_t sum[32], signature[64];
+        CC_SHA256(all.data(), static_cast<CC_LONG>(all.size()), sum);
+        std::string note = "version " + version + "\nfile " + file + "\nsha256 " + hex(sum, 32) + "\nmacos 13.0\n";
+        crypto_eddsa_sign(signature, key ? key : secret, reinterpret_cast<const uint8_t*>(note.data()), note.size());
+        put(releases / "latest", "signature " + hex(signature, 64) + "\n" + note);
+    };
+    setenv("FRED_UPDATES", ("file://" + releases.string()).c_str(), 1);
+    setenv("FRED_UPDATE_KEY", hex(open, 32).c_str(), 1);
+    auto fred = [&](const std::string& what) { return std::system(("'" + (root / "bin/fred").string() + "' " + what + " >>'" + (TMP / "out").string() + "' 2>&1").c_str()); };
+    auto version = [&] { return str(s.get("/api/update"), "version"); };
+    auto eventually = [](const std::function<bool()>& f) { for (int i = 0; i < 250; ++i) { if (f()) return true; std::this_thread::sleep_for(100ms); } return false; };
+    auto recent = [&] { put(TMP / "data/update.json", dump({{"checked_at", std::time(nullptr)}})); }; // so that he does not look by himself
+
+    // One that runs from source never replaces itself
+    CHECK(std::system(("'" + (BUILD / "fred").string() + "' update >/dev/null 2>&1").c_str()) != 0);
+
+    fill(root, "1.0.0");
+    recent();
+    CHECK(fred("start") == 0 && version() == "1.0.0");
+    std::string kept = s.ask("Keep me");
+    s.until(kept, "done");
+
+    // Nothing newer
+    publish("1.0.0");
+    CHECK(fred("update") == 0 && version() == "1.0.0");
+    publish("0.9.0");
+    CHECK(fred("update") == 0 && version() == "1.0.0");
+
+    // A real one. What the owner changed and what has not changed stay
+    struct stat before{}, after{};
+    stat((root / "bin/fred-texts").c_str(), &before);
+    pid_t was = std::atoi(read_file(TMP / "data/fred.pid")->c_str());
+    publish("1.0.1");
+    CHECK(fred("update") == 0 && version() == "1.0.1");
+    stat((root / "bin/fred-texts").c_str(), &after);
+    CHECK(before.st_ino == after.st_ino && std::atoi(read_file(TMP / "data/fred.pid")->c_str()) != was);
+    CHECK(read_file(root / "PERSONA.md") == "1.0.1" && read_file(root / "public/index.html") == "1.0.1" && str(s.get("/api/state"), "release") == "1.0.1");
+    CHECK(str(s.get("/api/jobs/" + kept), "status") == "done");
+    put(root / "PERSONA.md", "mine");
+    publish("1.0.2");
+    CHECK(fred("update") == 0 && version() == "1.0.2" && read_file(root / "PERSONA.md") == "mine" && read_file(root / ".persona") == "1.0.2");
+
+    // Not signed by the owner, changed after signing, or damaged
+    publish("1.0.3", {}, wrong);
+    CHECK(fred("update") != 0 && version() == "1.0.2" && str(s.get("/api/update"), "problem").find("not signed") != std::string::npos);
+    publish("1.0.3");
+    std::string note = *read_file(releases / "latest");
+    put(releases / "latest", note.replace(note.find("1.0.3"), 5, "9.0.3"));
+    CHECK(fred("update") != 0 && version() == "1.0.2");
+    publish("1.0.3");
+    std::ofstream(releases / "fred-1.0.3.tar.gz", std::ios::app) << "x";
+    CHECK(fred("update") != 0 && version() == "1.0.2" && str(s.get("/api/update"), "problem").find("damaged") != std::string::npos);
+    fs::remove_all(releases);
+    CHECK(fred("update") != 0 && version() == "1.0.2");
+
+    // One that does not start: the old one comes back, and he does not try that version again by himself
+    publish("1.0.4", [&](const fs::path& dir) { put(dir / "bin/fred", "#!/bin/sh\nexit 1\n"); });
+    CHECK(fred("update") != 0 && version() == "1.0.2" && str(s.get("/api/update"), "problem").find("1.0.2 is back") != std::string::npos);
+    CHECK(read_file(root / "PERSONA.md") == "mine" && read_file(root / "public/index.html") == "1.0.2" && str(s.get("/api/jobs/" + kept), "status") == "done");
+    was = std::atoi(read_file(TMP / "data/fred.pid")->c_str());
+    CHECK(fred("update --auto") == 0 && std::atoi(read_file(TMP / "data/fred.pid")->c_str()) == was);
+
+    // Not while he is working
+    publish("1.0.5");
+    std::string slow = s.ask("SLOW one");
+    s.until(slow, "running");
+    CHECK(fred("update") != 0 && version() == "1.0.2" && str(s.get("/api/update"), "state") == "waiting" && str(s.get("/api/jobs/" + slow), "status") == "running");
+    CHECK(std::system(("FRED_JOB=F-1 '" + (root / "bin/fred").string() + "' update >/dev/null 2>&1").c_str()) != 0);
+    s.post("/api/jobs/" + slow + "/cancel");
+    s.until(slow, "cancelled");
+
+    // From the window
+    s.post("/api/update/now");
+    CHECK(eventually([&] { return version() == "1.0.5" && str(s.get("/api/update"), "state").empty(); }));
+
+    // By himself, unless told not to
+    CHECK(fred("update auto off") == 0 && s.get("/api/update")["auto"] == false);
+    publish("1.0.6");
+    put(TMP / "data/update.json", "{}");
+    CHECK(fred("stop") == 0 && fred("start") == 0);
+    std::this_thread::sleep_for(1500ms);
+    CHECK(version() == "1.0.5");
+    s.post("/api/update/auto", {{"on", true}});
+    CHECK(fred("stop") == 0 && fred("start") == 0);
+    CHECK(eventually([&] { return version() == "1.0.6"; }));
+    CHECK(eventually([&] { return str(s.get("/api/update"), "state").empty(); }));
+    CHECK(fred("stop") == 0);
+}
+
 // Three Freds on one machine, talking through relays that keep a tape, which can be played back.
 static void network(Server&) {
     const fs::path base = TMP;
@@ -888,7 +1003,7 @@ static void network(Server&) {
 int main(int argc, char** argv) {
     signal(SIGPIPE, SIG_IGN);
     const std::vector<std::pair<std::string, void (*)(Server&)>> parts = {
-        {"units", units}, {"jobs", jobs}, {"queue", queue}, {"access", access}, {"routines", routines}, {"limits", limits}, {"email", email}, {"talk", talk}, {"engines", engines}, {"admin", admin}, {"deleting", deleting}, {"network", network}}; // network last, as it uses more ports
+        {"units", units}, {"jobs", jobs}, {"queue", queue}, {"access", access}, {"routines", routines}, {"limits", limits}, {"email", email}, {"talk", talk}, {"engines", engines}, {"admin", admin}, {"deleting", deleting}, {"updates", updates}, {"network", network}}; // network last, as it uses more ports
     if (argc < 2) {
         std::vector<pid_t> children;
         for (const auto& [name, part] : parts)

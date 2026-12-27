@@ -1,10 +1,11 @@
 # make          build build/fred
 # make test     build and run the tests against a throwaway copy
+# make release  publish the version in VERSION to every installed Fred (owner only)
 # make install  put the new build in bin/ (then run: bin/fred install)
 CXX      := clang++
 CXXFLAGS := -std=c++20 -O2 -g -Wall -Wextra -Wshadow -MMD -MP -Isrc -isystem third_party -isystem third_party/monocypher $(EXTRA)
 B        ?= build
-CORE     := util when memory process engine forget mac net fred mcp server
+CORE     := util when memory process engine forget mac net update fred mcp server
 OBJECTS  := $(CORE:%=$(B)/%.o) $(B)/monocypher.o
 
 $(B)/fred: $(B)/main.o $(OBJECTS)
@@ -20,10 +21,10 @@ $(APP)/Contents/MacOS/Fred: app/Fred.mm app/Info.plist app/Fred.icns | $(B)
 	mkdir -p $(APP)/Contents/MacOS $(APP)/Contents/Resources
 	cp app/Info.plist $(APP)/Contents/
 	cp app/Fred.icns $(APP)/Contents/Resources/
-	$(CXX) -std=c++20 -O2 -Wall -Wextra -fobjc-arc -o $@ $< -framework Cocoa -framework WebKit -framework Speech -framework AVFoundation
-	codesign --force --sign - $(APP)
+	$(CXX) -std=c++20 -O2 -Wall -Wextra -fobjc-arc $(EXTRA) -o $@ $< -framework Cocoa -framework WebKit -framework Speech -framework AVFoundation
+	tools/codesign.sh com.fred.window $(APP)
 
-$(B)/test_fred: $(B)/test_fred.o $(B)/util.o $(B)/when.o $(B)/process.o $(B)/engine.o
+$(B)/test_fred: $(B)/test_fred.o $(B)/monocypher.o $(B)/util.o $(B)/update.o $(B)/when.o $(B)/process.o $(B)/engine.o
 	$(CXX) $(CXXFLAGS) -o $@ $^ -lsqlite3
 
 $(B)/fake_claude: $(B)/fake_claude.o
@@ -48,12 +49,16 @@ test: $(B)/fred $(B)/fred-texts $(APP)/Contents/MacOS/Fred $(B)/test_fred $(B)/f
 install: $(B)/fred $(B)/fred-texts $(APP)/Contents/MacOS/Fred
 	mkdir -p bin
 	cp $(B)/fred bin/fred.new
+	tools/codesign.sh com.fred.agent bin/fred.new
 	mv -f bin/fred.new bin/fred
 	cmp -s $(B)/fred-texts bin/fred-texts || { cp $(B)/fred-texts bin/fred-texts.new && mv -f bin/fred-texts.new bin/fred-texts; }
 	diff -rq $(APP) bin/Fred.app >/dev/null 2>&1 || { rm -rf bin/Fred.app && ditto $(APP) bin/Fred.app; }
 
+release:
+	tools/release.sh
+
 clean:
 	rm -rf $(B)
 
-.PHONY: test install clean
+.PHONY: test install release clean
 -include $(wildcard $(B)/*.d)

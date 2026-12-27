@@ -10,18 +10,29 @@ The main agent on this Mac. Fred takes jobs, runs them with whichever AI you cho
 - **One on every Mac:** your Freds find each other on your network, hand each other work and send files. Use any of them from one window.
 - **Reachable:** his own window, by voice or typing, plus iMessage, the command line, and MCP for other Claude Code sessions.
 
-## Set up
-
-You need macOS, Apple's command line tools (`xcode-select --install`), and at least one AI from the table below.
+## Install
 
 ```sh
-cp config.example.json config.json
-make install
-bin/fred install     # starts him at login and puts `fred` on your PATH
-fred open            # opens his window, also in ~/Applications
+curl -fsSL https://raw.githubusercontent.com/ChannelJuanNews/fred/main/install.sh | sh
 ```
 
-If macOS asks whether `fred` may use a folder, click **Allow**. He waits until you do, and it can ask again after each update.
+You need macOS 13 or later, on an Apple or Intel Mac, and at least one AI from the table below. Fred goes in `~/.fred`, starts at login, and opens his window, which is also in `~/Applications`. Nothing needs your password.
+
+If macOS asks whether `fred` may use a folder, click **Allow**.
+
+If Fred already runs from a folder you built him in, the same line moves him to `~/.fred` with his chats, memories and settings. The old copy is left as it was, switched off.
+
+### Updates
+
+Fred looks for a new version every six hours and installs it when he isn't working on anything. If the new one doesn't start, he goes back to the one he had. Your chats, memories, settings and changes to `PERSONA.md` stay.
+
+```sh
+fred update              # get the newest version now
+fred update auto off     # only update when you say so; also in Settings
+fred version
+```
+
+To remove him, run `fred uninstall`, then delete `~/.fred`. That folder holds everything he knows.
 
 ## Use
 
@@ -41,7 +52,7 @@ Or use the window: chats and jobs are on the left, and the open one fills the mi
 
 ## More than one Mac
 
-Set Fred up on each Mac, then join them once. In the window, open the menu at the top left and choose **Add another Mac**, or:
+Install Fred on each Mac, then join them once. In the window, open the menu at the top left and choose **Add another Mac**, or:
 
 ```sh
 fred network add                    # on one Mac: shows a code
@@ -72,7 +83,7 @@ Any other program that reads a prompt on its input and prints an answer can be a
 
 ## Configure
 
-Settings live in `config.json`. Restart Fred after changing it. The main ones:
+Settings live in `~/.fred/config.json`. Restart Fred after changing it. The main ones:
 
 | Setting | Meaning |
 | --- | --- |
@@ -82,7 +93,7 @@ Settings live in `config.json`. Restart Fred after changing it. The main ones:
 | `max_budget_usd` | the most one Claude run may cost |
 | `routine_budget_usd`, `routine_daily_budget_usd` | the same for routines, per run and per day |
 
-`PERSONA.md` holds his standing instructions and is read afresh for every job.
+`PERSONA.md`, next to it, holds his standing instructions and is read afresh for every job.
 
 ## Safety
 
@@ -94,19 +105,26 @@ Settings live in `config.json`. Restart Fred after changing it. The main ones:
 - Claude runs in Claude Code's `auto` permission mode, without that sandbox.
 - Email and calendar invitations go to the owner only. Gmail, Calendar and Drive work only with Claude.
 - Deleting a chat or job erases its messages, Fred's temporary files and the AI tool's own record of it on this Mac. Files in your folders are never touched, and a temporary folder with pictures, documents, videos or a repository in it goes to the Trash instead. What the AI company keeps on its servers follows its own policy.
+- Updates are signed with a key that only the owner of this repository has, and Fred refuses anything else. The first install relies on GitHub's own security.
 - Texting uses a separate helper, so Full Disk Access is never given to Fred's jobs.
 
 ## Develop
 
 ```sh
-make test       # uses throwaway copies and a fake AI, so it costs nothing
-make install && bin/fred install
+cp config.example.json config.json
+make test                         # uses throwaway copies and a fake AI, so it costs nothing
+make install && bin/fred install  # run him from this folder instead of ~/.fred
 ```
+
+This needs Apple's command line tools (`xcode-select --install`). A Fred that runs from source does not update himself.
+
+To publish a version, change `VERSION`, commit, push, and run `make release`. It runs the tests, builds for both kinds of Mac, signs the result and puts it on the `release` branch.
 
 | Path | What it is |
 | --- | --- |
 | `src/fred.cpp` | jobs, routines and conversation |
 | `src/forget.cpp` | deleting what the AI tools keep about a job |
+| `src/update.cpp` | finding, checking and installing new versions |
 | `src/engine.cpp` | one adapter per AI, and the sandbox |
 | `src/server.cpp`, `src/mcp.cpp` | the local API and the tools offered to AIs |
 | `src/net.cpp` | the network of Freds: finding, joining, encryption, files |
@@ -114,7 +132,8 @@ make install && bin/fred install
 | `src/mac.cpp` | the health check for this Mac |
 | `app/` | the Mac app: a window with speech recognition |
 | `public/index.html` | what the window shows |
-| `public/fred.js` | Fred himself, drawn live on the graphics chip |
+| `public/fred.js` | Fred himself, a frog |
+| `install.sh`, `tools/` | the installer, and publishing a version |
 | `data/` | jobs, memories and routines (not in Git) |
 
 Uses [nlohmann/json](https://github.com/nlohmann/json), [cpp-httplib](https://github.com/yhirose/cpp-httplib) and [Monocypher](https://monocypher.org), all included in `third_party/`.

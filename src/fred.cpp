@@ -1,6 +1,7 @@
 #include "fred.hpp"
 
 #include "forget.hpp"
+#include "update.hpp"
 
 #include <algorithm>
 #include <set>
@@ -89,6 +90,7 @@ Fred::Fred(Config config) : config_(std::move(config)), engine_(config_.engine),
     // Before the jobs, which may add to it
     outbox_ = json::parse(read_file(config_.data / "outbox.json").value_or("[]"), nullptr, false);
     if (!outbox_.is_array()) outbox_ = json::array();
+    release_ = release_version(config_);
     next_ = std::max(1, std::atoi(read_file(config_.data / "next").value_or("1").c_str()));
     spent_ = json::parse(read_file(config_.data / "spent.json").value_or("[]"), nullptr, false);
     if (!spent_.is_array()) spent_ = json::array();
@@ -203,7 +205,7 @@ json Fred::state(std::optional<unsigned long long> since, const std::string& sel
     }
     json routines = json::array();
     for (const auto& [n, r] : routines_) routines.push_back(r);
-    return {{"version", version_}, {"max_parallel", config_.max_parallel}, {"default_cwd", config_.default_cwd.string()},
+    return {{"version", version_}, {"release", release_}, {"max_parallel", config_.max_parallel}, {"default_cwd", config_.default_cwd.string()},
             {"jobs", jobs}, {"routines", routines}, {"memories", memory_.list()}, {"engines", engine_list(config_)}, {"engine", engine_}, {"selected", detail}};
 }
 

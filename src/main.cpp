@@ -7,12 +7,15 @@
 
 #include <httplib.h>
 #include <libproc.h>
+#include <sys/file.h>
+#include <fcntl.h>
 #include <sys/wait.h>
 #include <readpassphrase.h>
 #include <unistd.h>
 
 #include "process.hpp"
 #include "server.hpp"
+#include "update.hpp"
 #include "util.hpp"
 
 namespace {
@@ -39,12 +42,18 @@ const char* const USAGE = R"(Usage:
   fred network send NAME FILE                copy a file to that Mac
   fred start | stop
   fred install | uninstall                   start at login, and put fred on your PATH
+  fred update                                get the newest version now
+  fred update auto on|off                    let him keep himself up to date; on unless you change it
+  fred version
   fred connect                               let your other Claude Code sessions reach Fred
   fred serve                                 run in the foreground
 )";
 
-const char* const LABEL = "com.fred.agent";
-const char* const TEXTS = "com.fred.texts";
+#ifndef FRED_ID // different only while trying out an installation next to a real one
+#define FRED_ID "com.fred"
+#endif
+const char* const LABEL = FRED_ID ".agent";
+const char* const TEXTS = FRED_ID ".texts";
 
 struct Failure : std::runtime_error {
     using std::runtime_error::runtime_error;
@@ -74,8 +83,8 @@ std::string plain(const std::string& raw, bool lines = false) {
 }
 std::string plain(const json& j, const char* key, bool lines = false) { return plain(str(j, key), lines); }
 
-// Runs a command and returns its exit status. Its output is hidden unless `loud`.
-int run(const std::vector<std::string>& argv, bool loud = false) {
+// Runs a command and returns its exit status. Its output is hidden unless `loud`. With `seconds`, it is stopped after that long.
+int run(const std::vector<std::string>& argv, bool loud = false, unsigned seconds = 0) {
     std::cout.flush();
     pid_t pid = fork();
     if (pid < 0) throw Failure("Could not start " + argv[0]);
@@ -87,12 +96,70 @@ int run(const std::vector<std::string>& argv, bool loud = false) {
         std::vector<char*> args;
         for (const auto& s : argv) args.push_back(const_cast<char*>(s.c_str()));
         args.push_back(nullptr);
+        alarm(seconds); // outlives the exec
         execvp(args[0], args.data());
         _exit(127);
     }
     int status = 0;
     waitpid(pid, &status, 0);
     return WIFEXITED(status) ? WEXITSTATUS(status) : 1;
+}
+
+// The folder of the Fred that starts at login, or empty.
+fs::path at_login() {
+    std::string text = read_file(plist()).value_or("");
+    size_t end = text.find("/bin/fred</string>"), start = text.rfind("<string>", end);
+    if (end == std::string::npos || start == std::string::npos) return {};
+    std::string path = text.substr(start + 8, end - start - 8);
+    for (size_t i = 0; (i = path.find("&amp;", i)) != std::string::npos; ++i) path.replace(i, 5, "&");
+    return path;
+}
+
+// The first `fred install` in a new place writes his settings. If he already lives somewhere else on this Mac, such as a
+// folder he was built in, he moves with everything he knows, and the old copy is left as it was, switched off.
+void settle_in() {
+    const fs::path root = executable_path().parent_path().parent_path(), settings = root / "config.json", old = at_login();
+    if (std::getenv("FRED_CONFIG") || std::getenv("FRED_DATA") || fs::exists(settings)) return;
+    json c;
+    std::error_code err;
+    if (!old.empty() && !fs::equivalent(old, root, err) && fs::exists(old / "config.json") && !fs::exists(root / "data/jobs")) {
+        c = json::parse(read_file(old / "config.json").value_or(""));
+        httplib::Client http("127.0.0.1", c.value("port", 4747));
+        http.set_read_timeout(30);
+        if (auto r = http.Get("/api/state")) {
+            const json state = json::parse(r->body, nullptr, false);
+            if (at(state, "jobs").is_array())
+                for (const json& j : state["jobs"])
+                    if (str(j, "status") == "running") throw Failure("Fred is busy with " + str(j, "id") + ". Try again when it ends");
+        }
+        run({(old / "bin/fred").string(), "stop"}, false, 60);
+        fs::remove_all(root / "data.new");
+        if (fs::exists(old / "data") && run({"/usr/bin/ditto", (old / "data").string(), (root / "data.new").string()}) != 0) {
+            run({(old / "bin/fred").string(), "start"}, false, 60);
+            throw Failure("Could not copy what Fred knows from " + old.string() + ", so he was left there");
+        }
+        fs::remove_all(root / "data");
+        if (fs::exists(root / "data.new")) fs::rename(root / "data.new", root / "data");
+        for (const char* f : {"fred.pid", "fred.log"}) fs::remove(root / "data" / f, err);
+        // Folders were given relative to the old place
+        auto absolute = [&](json& path) {
+            if (path.is_string()) path = expand(path.get<std::string>(), old).lexically_normal().string();
+        };
+        if (!c.contains("default_cwd")) c["default_cwd"] = "..";
+        absolute(c["default_cwd"]);
+        if (!c.contains("allowed_roots")) c["allowed_roots"] = {".."};
+        for (const char* k : {"allowed_roots", "blocked_roots"})
+            if (at(c, k).is_array())
+                for (json& path : c[k]) absolute(path);
+        std::cout << "Moved his chats, memories and settings here from " << old.string() << ". The copy there is unchanged, and switched off\n";
+    } else {
+        c = json::parse(read_file(root / "config.example.json").value_or(""), nullptr, false);
+        if (!c.is_object()) throw Failure("config.example.json is missing from " + root.string());
+        c["default_cwd"] = "~/Fred"; // where he works when no folder is given
+        fs::create_directories(home() / "Fred");
+    }
+    if (!write_file(settings, c.dump(2) + "\n")) throw Failure("Could not write " + settings.string());
+    fs::permissions(settings, fs::perms::owner_read | fs::perms::owner_write);
 }
 
 class Cli {
@@ -104,14 +171,14 @@ public:
         auto arg = [&](size_t i) { return i < a.size() ? a[i] : std::string(); };
         std::string cmd = arg(0);
         std::string sub = arg(1);
-        size_t most = cmd == "ask" || cmd == "network" ? 3 : cmd == "memory" ? 2 : cmd == "use" || cmd == "key" || cmd == "phone" || cmd == "delete" || cmd == "check-email" ? 1 : cmd != "routine" ? 0 : sub == "add" ? 4 : 2;
+        size_t most = cmd == "ask" || cmd == "network" ? 3 : cmd == "memory" || cmd == "update" ? 2 : cmd == "use" || cmd == "key" || cmd == "phone" || cmd == "delete" || cmd == "check-email" ? 1 : cmd != "routine" ? 0 : sub == "add" ? 4 : 2;
         if (sub == "--help" || sub == "-h" || (!a.empty() && a.size() - 1 > most)) {
             std::cout << USAGE;
             return sub == "--help" || sub == "-h" ? 0 : 2;
         }
         if (std::getenv("FRED_JOB") && cmd == "routine")
             throw Failure("Inside a job, use the create_routine, list_routines and remove_routine tools instead");
-        if (std::getenv("FRED_JOB") && (cmd == "ask" || cmd == "delete" || cmd == "start" || cmd == "stop" || cmd == "install" || cmd == "uninstall" || cmd == "connect" || cmd == "network" || cmd == "phone" || cmd == "use" || cmd == "key"))
+        if (std::getenv("FRED_JOB") && (cmd == "ask" || cmd == "delete" || cmd == "update" || cmd == "start" || cmd == "stop" || cmd == "install" || cmd == "uninstall" || cmd == "connect" || cmd == "network" || cmd == "phone" || cmd == "use" || cmd == "key"))
             throw Failure("Fred cannot use this command from inside his own job. Use subagents for parallel work");
         if (cmd == "check-email") return check_email(arg(1));
         if (cmd == "phone") return phone(arg(1));
@@ -121,6 +188,14 @@ public:
         if (cmd == "status") return status();
         if (cmd == "open") return run({"open", !separate_ && ours(app()) ? app().string() : url_}, true);
         if (cmd == "install") return install();
+        if (cmd == "version" || cmd == "--version") return std::cout << release_version(config_) << "\n", 0;
+        if (cmd == "update" && arg(1) == "auto" && (arg(2) == "on" || arg(2) == "off")) {
+            if (from_source(config_)) throw Failure(SOURCE);
+            set_auto_update(config_, arg(2) == "on");
+            std::cout << (arg(2) == "on" ? "Fred keeps himself up to date\n" : "Fred only updates when you run: fred update\n");
+            return 0;
+        }
+        if (cmd == "update" && (arg(1).empty() || arg(1) == "--auto" || arg(1) == "--window")) return update(arg(1));
         if (cmd == "uninstall") return uninstall();
         if (cmd == "connect") return run({"claude", "mcp", "add", "--scope", "user", "--transport", "http", "fred", "http://127.0.0.1:" + std::to_string(config_.port) + "/mcp"}, true);
         if (cmd == "ask" && !arg(1).empty()) {
@@ -170,6 +245,7 @@ public:
     }
 
 private:
+    static constexpr const char* SOURCE = "This Fred runs from his source code, so he does not download updates. Run: git pull && make install && bin/fred install";
     Config config_;
     std::string url_;
     bool separate_; // a test copy, which must never touch the installed one
@@ -230,7 +306,7 @@ private:
     fs::path log() const { return separate_ ? config_.data / "fred.log" : home() / "Library/Logs/Fred.log"; }
 
     void wait_until_up() const {
-        for (int i = 0; i < 60; ++i) {
+        for (int i = 0; i < 300; ++i) { // macOS can take a while to check a new version
             std::this_thread::sleep_for(150ms);
             if (pid() && answering()) {
                 std::cout << "Fred is up at " << url_ << "\n";
@@ -465,7 +541,7 @@ private:
         if (!ours(from)) return;
         if (fs::exists(app()) && !ours(app())) throw Failure(app().string() + " is a different app, so it was left alone");
         run({"/usr/bin/defaults", "write", "com.fred.window", "port", "-int", std::to_string(config_.port)});
-        if (read_file(from / "Contents/MacOS/Fred") != read_file(app() / "Contents/MacOS/Fred")) { // a new copy has to ask for the microphone again
+        if (run({"/usr/bin/diff", "-rq", from.string(), app().string()}) != 0) { // a new copy has to ask for the microphone again
             std::error_code err;
             fs::create_directories(app().parent_path(), err);
             fs::remove_all(app(), err);
@@ -474,8 +550,75 @@ private:
         std::cout << "His window is " << app().string() << ". Open it from there, or run: fred open\n";
     }
 
+    // Run by the owner, by Fred's own window, or by Fred himself ("--auto"). The one doing the updating is always a separate
+    // process, so it is still there to put the old version back if the new one does not start.
+    int update(const std::string& how) const {
+        if (from_source(config_)) throw Failure(SOURCE);
+        fs::create_directories(config_.data);
+        int lock = open((config_.data / "update.lock").c_str(), O_CREAT | O_RDWR | O_CLOEXEC, 0600);
+        if (lock < 0 || flock(lock, LOCK_EX | LOCK_NB) != 0) throw Failure("Fred is already updating");
+        auto busy = [&] {
+            if (!pid() || !answering()) return false;
+            const json s = get("/api/state");
+            for (const json& j : s["jobs"])
+                if (str(j, "status") == "running") return true;
+            return false;
+        };
+        auto wait = [&](const Release& r) {
+            note_update(config_, {{"state", "waiting"}, {"latest", r.version}});
+            if (how.empty()) throw Failure("Fred is working on something. Run this again when he is done");
+            return 0;
+        };
+        const std::string had = release_version(config_);
+        try {
+            note_update(config_, {{"state", "checking"}, {"problem", ""}});
+            const Release r = latest_release(config_);
+            note_update(config_, {{"latest", r.version}, {"checked_at", std::time(nullptr)}});
+            if (!newer(r.version, had) || (how == "--auto" && str(update_status(config_), "bad") == r.version)) {
+                note_update(config_, {{"state", ""}});
+                std::cout << "Fred " << had << " is the newest version" << std::endl;
+                return 0;
+            }
+            if (busy()) return wait(r);
+            note_update(config_, {{"state", "installing"}});
+            std::cout << now_iso() << " Updating Fred from " << had << " to " << r.version << std::endl;
+            const fs::path fresh = fetch_release(config_, r);
+            if (busy()) return wait(r);
+            put_in_place(config_, fresh);
+            if (!restart(r.version)) {
+                put_back(config_);
+                bool back = restart(had);
+                note_update(config_, {{"bad", r.version}}); // not tried again by himself
+                throw Failure("Fred " + r.version + " did not start, so " + (back ? had + " is back" : "the old version was put back, but it did not start either. See " + log().string()));
+            }
+            note_update(config_, {{"state", ""}, {"updated_at", std::time(nullptr)}, {"bad", ""}});
+            std::error_code err;
+            fs::remove_all(config_.root / "update", err);
+            std::cout << now_iso() << " Fred is now " << r.version << std::endl;
+            return 0;
+        } catch (const std::exception& e) {
+            if (str(update_status(config_), "state") != "waiting") note_update(config_, {{"state", ""}, {"problem", e.what()}, {"checked_at", std::time(nullptr)}});
+            throw;
+        }
+    }
+
+    // Starts whatever version is now in place, the way that version itself does it.
+    bool restart(const std::string& version) const {
+        const std::string fred = (config_.root / "bin/fred").string();
+        if (separate_) run({fred, "stop"}, false, 60);
+        if (run({fred, separate_ ? "start" : "install"}, false, 150) != 0) return false;
+        try {
+            return str(get("/api/update"), "version") == version;
+        } catch (const std::exception&) {
+            return false;
+        }
+    }
+
     int install() const {
         if (separate_) throw Failure("Unset FRED_DATA, FRED_PORT and FRED_CONFIG first");
+        std::error_code same;
+        if (fs::path other = at_login(); !other.empty() && other != config_.root && fs::exists(other / "config.json") && fs::exists(other / "bin/fred") && !fs::equivalent(other, config_.root, same) && loaded())
+            throw Failure("Fred already runs from " + other.string() + ". To use this copy instead, first run: " + (other / "bin/fred").string() + " uninstall");
         const json state = pid() && answering() ? get("/api/state") : json::object();
         if (state.contains("jobs"))
             for (const json& j : state["jobs"])
@@ -569,6 +712,7 @@ private:
 
 int main(int argc, char** argv) {
     try {
+        if (argc == 2 && std::string(argv[1]) == "install") settle_in();
         return Cli(Config::load()).main({argv + 1, argv + argc});
     } catch (const std::exception& e) {
         std::cerr << e.what() << std::endl;

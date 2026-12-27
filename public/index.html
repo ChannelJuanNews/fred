@@ -209,6 +209,13 @@ input[type=checkbox] { appearance: none; width: 38px; height: 23px; border-radiu
     <p class="problem" id="networkProblem" role="alert"></p>
   </section>
   <section>
+    <h2>Updates</h2>
+    <p id="release"></p>
+    <label class="set" id="autoRow">Update automatically<input type="checkbox" id="auto"></label>
+    <div class="ways" id="updateRow"><div><button class="plain" id="updateNow" type="button">Check now</button></div></div>
+    <p class="problem" id="updateProblem" role="alert"></p>
+  </section>
+  <section>
     <h2>Claude Code</h2>
     <p>Run this once in a terminal so your other Claude Code sessions can give Fred work.</p>
     <div class="copy"><code id="connect"></code><button class="plain" id="copy" type="button">Copy</button></div>
@@ -228,7 +235,7 @@ const figure = window.animateFred ? animateFred($('fred')) : null;
 let there = '', network = null;
 const api = path => there && !path.startsWith('/api/network') ? `/api/freds/${there}${path.slice(4)}` : path;
 const other = () => network?.freds.find(f => f.id === there);
-let state = null, version = null, selected = null, abort = null, online = true, lastBusy = Date.now(), page = null;
+let state = null, version = null, release = null, selected = null, abort = null, online = true, lastBusy = Date.now(), page = null;
 let ghost = null; // words on their way into the open chat
 if (/^#F-\d+$/.test(location.hash)) selected = location.hash.slice(1);
 
@@ -521,6 +528,10 @@ async function follow() {
       const next = await r.json();
       if (asked !== selected || where !== there) continue;
       state = next; version = next.version; online = true;
+      if (!there && state.release !== release) { // he was updated, and this page came from the version before
+        if (release === null) release = state.release;
+        else if (!$('words').value && !talking.phase) return location.reload();
+      }
       if (!$('cwd').value && document.activeElement !== $('cwd')) $('cwd').value = state.default_cwd;
       if (selected && !state.selected) { go(null); continue; }
       draw();
@@ -769,7 +780,24 @@ $('join').onsubmit = async e => {
 };
 
 // ---- settings and keys
-function settings(part) { $('settings').showModal(); if (part) $(part).scrollIntoView(); else $('settings').scrollTop = 0; }
+let updating = 0;
+async function drawUpdate() {
+  const u = await fetch(api('/api/update')).then(r => r.ok ? r.json() : null).catch(() => null), where = there;
+  clearTimeout(updating);
+  const doing = !u ? !!$('updateNow').disabled : u.state === 'checking' || u.state === 'installing';
+  if (u) {
+    const at = u.checked_at ? ago(new Date(u.checked_at * 1000).toISOString()) : '', last = at ? `, checked ${at === 'now' ? 'just now' : / /.test(at) ? at : at + ' ago'}` : '';
+    $('release').textContent = u.source ? `Version ${u.version}. This Fred runs from his source code, so he updates when he is rebuilt.`
+      : u.state === 'installing' ? `Installing version ${u.latest}. He restarts by himself.` : u.state === 'checking' ? 'Looking for a new version.'
+      : u.state === 'waiting' ? `Version ${u.latest} is ready. He installs it as soon as he is done working.` : `Version ${u.version}${last}.`;
+    $('autoRow').hidden = $('updateRow').hidden = u.source; $('auto').checked = u.auto; $('updateProblem').textContent = u.problem || '';
+  } else if (doing) $('release').textContent = 'Restarting.';
+  $('updateNow').disabled = doing;
+  if ($('settings').open && where === there) updating = setTimeout(drawUpdate, doing ? 700 : 5000);
+}
+$('auto').onchange = () => post('/api/update/auto', { on: $('auto').checked }, $('updateProblem'));
+$('updateNow').onclick = async () => { $('updateNow').disabled = true; await post('/api/update/now', {}, $('updateProblem')); drawUpdate(); };
+function settings(part) { $('settings').showModal(); drawUpdate(); if (part) $(part).scrollIntoView(); else $('settings').scrollTop = 0; }
 $('gear').onclick = () => settings();
 $('shut').onclick = () => $('settings').close();
 $('settings').onclick = e => { if (e.target === $('settings')) $('settings').close(); };

@@ -99,6 +99,7 @@ private:
     std::condition_variable changed_, wake_;
     unsigned long long version_ = 0;
     std::map<int, json> jobs_; // by number, so F-7 is jobs_[7]
+    std::string release_; // the version running, which can differ from the one on disk during an update
     int next_ = 1;                // the next number, so that a deleted job's is never used again
     json spent_ = json::array();  // by routine jobs that were deleted, as it still counts towards the daily limit
     std::map<int, std::deque<json>> events_;
