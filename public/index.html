@@ -108,7 +108,7 @@ aside { background: var(--panel); border-right: 1px solid var(--rule); display: 
 .item { padding: 13px 0; border-top: 1px solid var(--rule); }
 .item b { display: block; font-weight: 550; overflow-wrap: anywhere; } .item small { color: var(--soft); font-size: 12.5px; display: block; overflow-wrap: anywhere; }
 .item .acts { display: flex; gap: 14px; margin-top: 5px; } .link { color: var(--act); font-size: 13px; font-weight: 550; } .link:hover { text-decoration: underline; text-underline-offset: 3px; } .link.sure { color: var(--bad); }
-#health { display: grid; grid-template-columns: repeat(auto-fit, minmax(90px, 1fr)); gap: 14px; padding: 13px 18px 14px; border-top: 1px solid var(--rule); flex: none; font-size: 12px; color: var(--soft); }
+#health { display: grid; gap: 12px; padding: 13px 18px 14px; border-top: 1px solid var(--rule); flex: none; font-size: 12px; color: var(--soft); }
 #health div > span { display: flex; justify-content: space-between; gap: 6px; white-space: nowrap; } #health b { font-weight: 550; color: var(--ink); }
 #health i { display: block; height: 4px; border-radius: 9px; background: var(--lift); margin-top: 6px; overflow: hidden; } #health u { display: block; height: 100%; border-radius: 9px; background: var(--act); } #health .tight u { background: var(--bad); }
 
@@ -723,7 +723,7 @@ async function drawMac() {
   };
   const used = 1 - m.disk_free_gb / m.disk_total_gb, up = m.up_hours >= 48 ? Math.floor(m.up_hours / 24) + ' days' : m.up_hours + ' hours';
   $('health').replaceChildren(meter('Disk', `${Math.round(m.disk_free_gb)} GB free`, used, used > .92, `${m.disk_free_gb} of ${m.disk_total_gb} GB free. macOS ${m.macos}, up ${up}`),
-    meter('Memory', m.memory === 'fine' || !m.memory ? 'Fine' : m.memory === 'tight' ? 'Tight' : 'Very tight', m.memory_used_gb / m.memory_total_gb, m.memory && m.memory !== 'fine', `${m.memory_used_gb} of ${m.memory_total_gb} GB in use, most of it by macOS itself`),
+    meter('Memory', `${m.memory_used_gb.toFixed(1)} of ${m.memory_total_gb} GB`, m.memory_used_gb / m.memory_total_gb, m.memory && m.memory !== 'fine', `${m.memory_used_gb} of ${m.memory_total_gb} GB in use, most of it by macOS itself. ${!m.memory || m.memory === 'fine' ? 'Running fine' : m.memory === 'tight' ? 'Memory is tight' : 'Memory is very tight'}`),
     ...(m.battery_percent != null ? [meter('Battery', m.battery_percent + '%', m.battery_percent / 100, m.battery_percent < 15 && !m.plugged_in, m.plugged_in ? 'Plugged in' : 'On battery')] : []));
 }
 function show(id) {
