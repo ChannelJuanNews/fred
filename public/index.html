@@ -158,7 +158,7 @@ input[type=checkbox] { appearance: none; width: 38px; height: 23px; border-radiu
   <div id="thread" tabindex="-1" aria-label="Conversation" hidden></div>
   <div id="page" tabindex="-1" hidden></div>
   <div id="dock">
-    <div id="scene"><canvas id="fred" data-mood="idle" role="img" aria-label="Fred, a glowing core of light inside turning rings"></canvas></div>
+    <div id="scene"><canvas id="fred" data-mood="idle" role="img" aria-label="Fred, a green frog"></canvas></div>
     <div id="status" aria-live="polite"><h1 id="line">Hang on, waking up.</h1><p id="sub"></p></div>
     <div id="helpers" aria-label="Helpers at work"></div>
   </div>
@@ -223,15 +223,7 @@ const icon = name => { const s = document.createElementNS('http://www.w3.org/200
 const LABEL = { queued: 'Waiting', running: 'Working', done: 'Done', failed: 'Failed', cancelled: 'Stopped', interrupted: 'Interrupted' };
 const wait = ms => new Promise(f => setTimeout(f, ms));
 let drawn = {};
-let figure = null;
-function wakeFigure() {
-  figure = window.animateFred ? animateFred($('fred')) : null;
-  $('fred').addEventListener('lost', () => { // the graphics chip was reset, so start on a clean canvas
-    const fresh = $('fred').cloneNode(); $('fred').replaceWith(fresh); setTimeout(wakeFigure, 500);
-  }, { once: true });
-  figure?.mood($('fred').dataset.mood);
-}
-wakeFigure();
+const figure = window.animateFred ? animateFred($('fred')) : null;
 // Which Fred this window is showing: '' is the one on this Mac, otherwise the id of another on the network
 let there = '', network = null;
 const api = path => there && !path.startsWith('/api/network') ? `/api/freds/${there}${path.slice(4)}` : path;
