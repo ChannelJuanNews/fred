@@ -1,0 +1,6 @@
+{"type":"thread.started","thread_id":"01a2b577-6742-7f61-badb-97b9e2263eac"}
+{"type":"turn.started"}
+{"type":"item.started","item":{"id":"item_0","type":"mcp_tool_call","server":"self","tool":"remember","arguments":{"name":"likes-tea","description":"The owner likes tea","content":"Said so in a test."},"result":null,"error":null,"status":"in_progress"}}
+{"type":"item.completed","item":{"id":"item_0","type":"mcp_tool_call","server":"self","tool":"remember","arguments":{"name":"likes-tea","description":"The owner likes tea","content":"Said so in a test."},"result":{"content":[{"type":"text","text":"remembered likes-tea"}],"structured_content":null},"error":null,"status":"completed"}}
+{"type":"item.completed","item":{"id":"item_1","type":"agent_message","text":"Finished. The tool said: [{\"type\": \"input_text\", \"text\": \"Wall time: 0.0011 seconds\\nOutput:\"}, {\"type\": \"input_text\", \"text\": \"remembered likes-tea\"}]"}}
+{"type":"turn.completed","usage":{"input_tokens":8000,"cached_input_tokens":1600,"cache_write_input_tokens":0,"output_tokens":400,"reasoning_output_tokens":80}}

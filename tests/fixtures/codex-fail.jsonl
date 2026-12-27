@@ -1,0 +1,5 @@
+{"type":"thread.started","thread_id":"01a2b570-97a6-7b50-a309-3a9b5be5fd96"}
+{"type":"turn.started"}
+{"type":"error","message":"Reconnecting... 1/1 (unexpected status 401 Unauthorized: fake failure 401, url: http://127.0.0.1:4950/v1/responses)"}
+{"type":"error","message":"unexpected status 401 Unauthorized: fake failure 401, url: http://127.0.0.1:4950/v1/responses"}
+{"type":"turn.failed","error":{"message":"unexpected status 401 Unauthorized: fake failure 401, url: http://127.0.0.1:4950/v1/responses"}}

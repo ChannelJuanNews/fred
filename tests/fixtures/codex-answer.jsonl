@@ -1,0 +1,6 @@
+{"type":"thread.started","thread_id":"01a2b577-478c-75b3-903b-64a38ef9037a"}
+{"type":"turn.started"}
+{"type":"item.completed","item":{"id":"item_0","type":"reasoning","text":"Weighing it up"}}
+{"type":"item.completed","item":{"id":"item_1","type":"agent_message","text":"Looking into it.","phase":"commentary"}}
+{"type":"item.completed","item":{"id":"item_2","type":"agent_message","text":"the answer","phase":"final_answer"}}
+{"type":"turn.completed","usage":{"input_tokens":1000,"cached_input_tokens":200,"cache_write_input_tokens":0,"output_tokens":50,"reasoning_output_tokens":10}}

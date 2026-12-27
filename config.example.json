@@ -1,0 +1,31 @@
+{
+  "port": 4747,
+  "max_parallel": 3,
+  "engine": "claude",
+  "engines": {},
+  "owner_email": "",
+  "permission_mode": "auto",
+  "timeout_minutes": 60,
+  "max_budget_usd": 10,
+  "routine_budget_usd": 2,
+  "routine_daily_budget_usd": 10,
+  "notifications": true,
+  "default_cwd": "..",
+  "allowed_roots": ["~"],
+  "blocked_roots": ["~/Library", "~/.ssh", "~/.aws", "~/.gnupg", "~/.config", "~/.claude"],
+  "disallowed_tools": [
+    "mcp__claude_ai_Gmail__reply",
+    "mcp__claude_ai_Gmail__forward",
+    "mcp__claude_ai_Gmail__trash_message",
+    "mcp__claude_ai_Gmail__trash_thread",
+    "mcp__claude_ai_Gmail__mark_message_spam",
+    "mcp__claude_ai_Gmail__mark_thread_spam",
+    "mcp__claude_ai_Gmail__delete_label",
+    "mcp__claude_ai_Google_Calendar__delete_event",
+    "mcp__claude_ai_Google_Calendar__respond_to_event",
+    "mcp__claude_ai_Google_Drive__share_file",
+    "mcp__claude_ai_Google_Drive__trash_file",
+    "mcp__claude_ai_Kite__file_share",
+    "mcp__claude_ai_Stripe"
+  ]
+}

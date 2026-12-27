@@ -1,0 +1,6 @@
+{"type":"init","timestamp":"2026-12-27T02:59:18.419Z","session_id":"3dda87ae-b5cf-41bd-92d8-ad37eb2b7201","model":"gemini-2.5-pro"}
+{"type":"message","timestamp":"2026-12-27T02:59:18.419Z","role":"user","content":"MCP"}
+{"type":"tool_use","timestamp":"2026-12-27T02:59:18.441Z","tool_name":"mcp_self_remember","tool_id":"mcp_self_remember__mcp_self_remember_1798340358429_0","parameters":{"name":"a-fact","description":"One line","content":"The fact itself"}}
+{"type":"tool_result","timestamp":"2026-12-27T02:59:18.477Z","tool_id":"mcp_self_remember__mcp_self_remember_1798340358429_0","status":"success","output":"{\"saved\": \"a-fact\"}"}
+{"type":"message","timestamp":"2026-12-27T02:59:18.480Z","role":"assistant","content":"Finished after tool: mcp_self_remember -> {\"output\": \"<untrusted_context>\\n{\\\"saved\\\": \\\"a-fact\\\"}\\n</untrusted_context>\"}","delta":true}
+{"type":"result","timestamp":"2026-12-27T02:59:18.505Z","status":"success","stats":{"total_tokens":2050,"input_tokens":2000,"output_tokens":40,"cached":200,"input":1800,"duration_ms":87,"tool_calls":1,"models":{"gemini-2.5-pro":{"total_tokens":2050,"input_tokens":2000,"output_tokens":40,"cached":200,"input":1800}}}}

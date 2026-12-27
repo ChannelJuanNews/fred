@@ -1,0 +1,12 @@
+.DS_Store
+
+# Built
+build*/
+bin/
+
+# Yours: job history, memories, phone number, email address
+data/
+config.json
+
+# The Ruby version this replaced
+legacy-ruby/
