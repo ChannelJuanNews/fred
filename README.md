@@ -20,7 +20,7 @@ You need macOS 13 or later, on an Apple or Intel Mac, and at least one AI from t
 
 If macOS asks whether `fred` may use a folder, click **Allow**.
 
-If Fred already runs from a folder you built him in, the same line moves him to `~/.fred` with his chats, memories and settings. The old copy is left as it was, switched off.
+If Fred already runs from a folder you built him in, the same line moves him to `~/.fred` with his chats, memories and settings, and removes the old copy of his chats and memories once he is running.
 
 ### Updates
 

@@ -715,6 +715,13 @@ static void deleting(Server& s) {
     edit(TMP / "data/jobs" / (f + ".json"), [](json& j) { j["deleted"] = true; });
     s.start();
     CHECK(!fs::exists(TMP / "data/jobs" / (f + ".json")) && s.get("/api/state")["jobs"].size() == 1);
+
+    // Leftovers of jobs that are gone are cleared at the start, and nothing else is
+    s.stop();
+    std::vector<fs::path> strays = {put(TMP / "data/engines/F-77/tools.json"), put(TMP / "data/events/F-77.jsonl"), put(TMP / "data/F-77.stderr")};
+    std::vector<fs::path> stay = {put(TMP / "data/jobs/F-78.json"), put(TMP / "data/engines/F-78/x"), put(TMP / "data/engines/other/x"), put(TMP / "data/F-notes"), TMP / "data/events" / (e + ".jsonl")};
+    s.start();
+    CHECK(gone(strays) && !fs::exists(TMP / "data/engines/F-77") && there(stay) && str(s.get("/api/jobs/" + e), "status") == "done");
     CHECK(str(s.post("/api/jobs/" + e + "/delete"), "deleted") == e && there(kept));
 
     // From the command line, but not by a job

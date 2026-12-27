@@ -99,6 +99,16 @@ Fred::Fred(Config config) : config_(std::move(config)), engine_(config_.engine),
     for (const auto& [n, j] : jobs_)
         if (truthy(j, "deleted")) unfinished.push_back(n);
     for (int n : unfinished) purge(n, lock);
+    // Whatever is left of jobs that no longer exist. One whose record is there but cannot be read keeps its files.
+    for (const fs::path& place : {config_.data / "engines", config_.data / "events", config_.data}) {
+        std::vector<fs::path> stray;
+        std::error_code err;
+        for (fs::directory_iterator it(place, err), end; !err && it != end; it.increment(err)) {
+            std::string name = it->path().filename().string(), id = name.substr(0, name.find('.'));
+            if (id.size() > 2 && id.rfind("F-", 0) == 0 && id.find_first_not_of("0123456789", 2) == std::string::npos && !fs::exists(config_.data / "jobs" / (id + ".json"))) stray.push_back(it->path());
+        }
+        for (const auto& p : stray) fs::remove_all(p, err);
+    }
     load_routines();
     schedule();
     std::thread(&Fred::keep_time, this).detach();

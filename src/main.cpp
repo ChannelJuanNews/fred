@@ -116,7 +116,9 @@ fs::path at_login() {
 }
 
 // The first `fred install` in a new place writes his settings. If he already lives somewhere else on this Mac, such as a
-// folder he was built in, he moves with everything he knows, and the old copy is left as it was, switched off.
+// folder he was built in, he moves with everything he knows. What he knew is erased there once he is up here, so that a
+// chat deleted later is not still in the old place.
+fs::path moved_from;
 void settle_in() {
     const fs::path root = executable_path().parent_path().parent_path(), settings = root / "config.json", old = at_login();
     if (std::getenv("FRED_CONFIG") || std::getenv("FRED_DATA") || fs::exists(settings)) return;
@@ -151,7 +153,7 @@ void settle_in() {
         for (const char* k : {"allowed_roots", "blocked_roots"})
             if (at(c, k).is_array())
                 for (json& path : c[k]) absolute(path);
-        std::cout << "Moved his chats, memories and settings here from " << old.string() << ". The copy there is unchanged, and switched off\n";
+        moved_from = old;
     } else {
         c = json::parse(read_file(root / "config.example.json").value_or(""), nullptr, false);
         if (!c.is_object()) throw Failure("config.example.json is missing from " + root.string());
@@ -638,6 +640,11 @@ private:
         write_plist(LABEL, {executable_path().string(), "serve"});
         load();
         wait_until_up();
+        if (!moved_from.empty()) {
+            fs::remove_all(moved_from / "data", err);
+            std::cout << "Moved his chats, memories and settings here from " << moved_from.string() << "\n";
+            if (err) std::cout << "Delete " << (moved_from / "data").string() << " yourself. It still has a copy of his chats, and could not be removed: " << err.message() << "\n";
+        }
         if (loaded(TEXTS)) run({"/bin/launchctl", "kickstart", "-k", service(TEXTS)}); // it may be a new version
         install_app();
         std::cout << "He starts at login and comes back if he crashes. Log: " << log().string() << "\n";
