@@ -92,6 +92,7 @@ make install && bin/fred install
 | `src/mac.cpp` | the health check for this Mac |
 | `app/` | the Mac app: a window with speech recognition |
 | `public/index.html` | what the window shows |
+| `public/fred.js` | Fred himself, drawn in 3D as you watch |
 | `data/` | jobs, memories and routines (not in Git) |
 
 Uses [nlohmann/json](https://github.com/nlohmann/json) and [cpp-httplib](https://github.com/yhirose/cpp-httplib), both included in `third_party/`.

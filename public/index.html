@@ -12,6 +12,7 @@
   --ink: light-dark(#17292e, #e3eeee);
   --soft: light-dark(#4c6368, #9db4b8);
   --rule: light-dark(#bdd0d3, #35494f);
+  --glow: light-dark(#f1f8f8, #2a454d);
   --desk: light-dark(#a9674a, #7d4935);
   --desk-edge: light-dark(#8a4f37, #613627);
   --act: light-dark(#a83f1f, #ff9a78);
@@ -26,17 +27,21 @@ button { cursor: pointer; }
 :focus-visible { outline: 3px solid var(--act); outline-offset: 2px; }
 
 /* Fred's side */
-#stage { display: flex; flex-direction: column; min-height: 0; overflow: auto; }
+#stage { display: flex; flex-direction: column; min-height: 0; overflow: auto; scrollbar-width: none; }
 #bubble { margin: 28px 28px 0; padding: 14px 18px; background: var(--sheet); border-radius: 18px; position: relative; min-height: 78px; flex: none; }
 #bubble::after { content: ""; position: absolute; left: 50%; bottom: -13px; border: 14px solid transparent; border-top-color: var(--sheet); border-bottom: 0; }
 #bubble strong { font-size: 19px; line-height: 1.3; overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 7; -webkit-box-orient: vertical; overflow: hidden; }
 #bubble strong.long { font-size: 15px; font-weight: 500; line-height: 1.45; }
 #bubble span { color: var(--soft); overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
-#scene { flex: 1; min-height: 270px; display: flex; align-items: flex-end; justify-content: center; border-bottom: 14px solid var(--desk); position: relative; }
-#scene > svg { height: min(100%, 380px); min-height: 250px; margin-top: 24px; overflow: visible; }
+#scene { flex: 1; min-height: 300px; position: relative; background: radial-gradient(ellipse 60% 62% at 50% 46%, var(--glow), transparent); border-bottom: 12px solid var(--desk); }
 #helpers { position: absolute; inset: auto 14px 0; display: flex; justify-content: space-between; align-items: flex-end; pointer-events: none; }
 #helpers figure { margin: 0; width: 76px; text-align: center; animation: arrive .4s ease-out; }
-#helpers svg { width: 58px; display: block; margin: auto; overflow: visible; }
+#helpers i { display: block; width: 44px; height: 42px; margin: 0 auto -4px; border-radius: 50% 50% 46% 46%; position: relative; background: radial-gradient(circle at 34% 26%, #ffe3a8, #f0a93f 48%, #b8661b); box-shadow: 0 6px 10px -3px #0005; animation: hop .7s ease-in-out infinite alternate; }
+#helpers i::before, #helpers i::after { content: ""; position: absolute; top: 40%; width: 7px; height: 9px; border-radius: 50%; background: radial-gradient(circle at 40% 25%, #fff 0 18%, #2a1708 24%); animation: wink 4s infinite; }
+#helpers i::before { left: 30%; } #helpers i::after { right: 30%; }
+#helpers figure:nth-child(even) i { animation-delay: -.35s; filter: hue-rotate(150deg); }
+@keyframes hop { from { transform: translateY(0) scale(1.05, .95); } to { transform: translateY(-7px) scale(.97, 1.04); } }
+@keyframes wink { 0%, 94%, 100% { transform: scaleY(1); } 97% { transform: scaleY(.1); } }
 #helpers figcaption { font-size: 12px; line-height: 1.25; background: var(--sheet); border-radius: 6px; padding: 2px 5px; margin-bottom: 4px; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
 #desk { background: var(--desk-edge); padding: 18px 28px 24px; }
 #desk #say { display: flex; gap: 10px; margin-bottom: 12px; }
@@ -58,39 +63,13 @@ textarea, input { width: 100%; background: transparent; border: 1px solid var(--
 .problem { color: var(--bad); margin: 0; }
 .problem:empty { display: none; }
 
-/* Fred himself */
-.body-g { transform-origin: 150px 300px; animation: breathe 4s ease-in-out infinite; }
-.head { transform-origin: 150px 205px; transition: transform .4s; }
-.lid { transform: scaleY(0); transform-box: fill-box; transform-origin: top; animation: blink 5.2s infinite; }
-.pupil, .brow { transition: transform .15s; }
-.brow { transform-box: fill-box; transform-origin: center; }
-.mouth-happy, .mouth-bad, .mouth-talk, .shut, .zzz, .laptop, .arm-wave, .arm-ear { display: none; }
-[data-mood=working] .laptop, [data-mood=happy] .mouth-happy, [data-mood=bad] .mouth-bad, [data-mood=asleep] .zzz, [data-mood=asleep] .shut, [data-mood=happy] .arm-wave, [data-mood=listening] .arm-ear, [data-mood=talking] .mouth-talk { display: block; }
-[data-mood=asleep] .shine, [data-mood=happy] .mouth, [data-mood=bad] .mouth, [data-mood=talking] .mouth, [data-mood=happy] .arm-r, [data-mood=listening] .arm-r { display: none; }
-[data-mood=working] .arm-l { transform: translateX(12px); animation: tap .3s ease-in-out infinite alternate; }
-[data-mood=working] .arm-r { transform: translateX(-12px); animation: tap2 .3s ease-in-out -.3s infinite alternate-reverse; }
-[data-mood=working] .body-g { animation-duration: 1.8s; }
-[data-mood=working] .brow { transform: translateY(5px); }
-[data-mood=happy] .brow { transform: translateY(-6px); }
-[data-mood=happy] .rest, [data-mood=listening] .rest { display: none; }
-[data-mood=happy] .palm { transform-origin: 262px 180px; animation: wave .5s ease-in-out infinite alternate; }
-[data-mood=bad] .brow-l { transform: rotate(-16deg); }
-[data-mood=bad] .brow-r { transform: rotate(16deg); }
-[data-mood=bad] .head { transform: rotate(-4deg) translateY(4px); }
-[data-mood=listening] .head { transform: rotate(5deg); }
-[data-mood=listening] .brow { transform: translateY(-5px); }
-[data-mood=talking] .mouth-talk { transform-box: fill-box; transform-origin: top; animation: talk .26s ease-in-out infinite alternate; }
-[data-mood=talking] .head { animation: nod 1.6s ease-in-out infinite; }
-[data-mood=asleep] .lid { transform: none; animation: none; }
-[data-mood=asleep] .head { transform: rotate(7deg) translateY(8px); }
-[data-mood=asleep] .body-g { animation-duration: 6s; }
-@keyframes breathe { 50% { transform: scale(1.012, .985); } }
-@keyframes blink { 0%, 95%, 100% { transform: scaleY(0); } 97% { transform: scaleY(1); } }
-@keyframes tap { from { transform: translateX(12px); } to { transform: translate(12px, -7px); } }
-@keyframes tap2 { from { transform: translateX(-12px); } to { transform: translate(-12px, -7px); } }
-@keyframes wave { from { transform: rotate(-12deg); } to { transform: rotate(14deg); } }
-@keyframes talk { from { transform: scaleY(.45); } to { transform: scaleY(1); } }
-@keyframes nod { 50% { transform: rotate(1.6deg) translateY(2px); } }
+/* Fred himself is drawn by fred.js */
+#fred { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+.zzz { position: absolute; left: 66%; top: 26%; color: var(--soft); font-weight: 700; opacity: 0; transition: opacity .6s; }
+#fred[data-mood=asleep] + .zzz { opacity: 1; }
+.zzz i { position: absolute; font-style: normal; font-size: 26px; opacity: 0; animation: drift 3.6s ease-out infinite; }
+.zzz i:nth-child(2) { animation-delay: 1.2s; } .zzz i:nth-child(3) { animation-delay: 2.4s; }
+@keyframes drift { 0% { transform: translate(0, 0) scale(.5); opacity: 0; } 25% { opacity: .8; } 100% { transform: translate(46px, -74px) scale(1.15); opacity: 0; } }
 
 /* The ledger */
 main { background: var(--sheet); min-height: 0; overflow: auto; padding: 24px 32px 40px; }
@@ -137,47 +116,8 @@ code { font: 13px/1.5 ui-monospace, Menlo, monospace; overflow-wrap: anywhere; }
 <section id="stage" aria-label="Fred">
   <div id="bubble" aria-live="polite"><strong id="line">Hang on, waking up.</strong><span id="sub"></span></div>
   <div id="scene">
-    <svg id="fred" viewBox="0 0 300 300" data-mood="idle" role="img" aria-label="Fred, a round green fellow with glasses, a big moustache, a cardigan and a tie">
-      <defs>
-        <radialGradient id="gSkin" cx=".38" cy=".28" r=".85"><stop offset="0" stop-color="#a9dba0"/><stop offset=".55" stop-color="#7dbd80"/><stop offset="1" stop-color="#4f9364"/></radialGradient>
-        <linearGradient id="gKnit" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#d9774a"/><stop offset="1" stop-color="#b4532f"/></linearGradient>
-        <linearGradient id="gHair" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#6b4a35"/><stop offset="1" stop-color="#3f2a1f"/></linearGradient>
-        <clipPath id="cL"><circle cx="117" cy="112" r="25"/></clipPath><clipPath id="cR"><circle cx="183" cy="112" r="25"/></clipPath>
-      </defs>
-      <g class="body-g">
-        <path d="M62 300C58 244 78 206 120 198h60c42 8 62 46 58 102Z" fill="url(#gKnit)"/>
-        <path d="M118 197 150 268 182 197Z" fill="#fbf4e4"/>
-        <path d="M118 197 150 268 150 300M182 197 150 268" fill="none" stroke="#8f3f22" stroke-width="3" stroke-linejoin="round" opacity=".55"/>
-        <path d="M143 206h14l-3 11 7 30-11 14-11-14 7-30Z" fill="#2f6f86"/><path d="M144 228l13-7M142 240l17-9" stroke="#8fc4d2" stroke-width="3"/>
-        <circle cx="150" cy="284" r="3.6" fill="#f6d9a8"/>
-        <g class="head">
-          <ellipse cx="63" cy="122" rx="13" ry="17" fill="#6bab73"/><ellipse cx="237" cy="122" rx="13" ry="17" fill="#5c9d69"/>
-          <ellipse cx="62" cy="123" rx="6" ry="9" fill="#4f9364" opacity=".6"/><ellipse cx="238" cy="123" rx="6" ry="9" fill="#457f57" opacity=".6"/>
-          <path d="M150 24c56 0 88 40 88 92 0 58-38 96-88 96s-88-38-88-96c0-52 32-92 88-92Z" fill="url(#gSkin)"/>
-          <path d="M120 34c-10-14-4-27 11-28-5 7-3 12 4 16 0-13 9-22 23-20-8 5-9 11-3 17 6-9 17-12 27-5-10 1-14 8-14 18-16-6-34-5-48 2Z" fill="url(#gHair)"/>
-          <ellipse cx="88" cy="150" rx="15" ry="9" fill="#ff8f86" opacity=".5"/><ellipse cx="212" cy="150" rx="15" ry="9" fill="#ff8f86" opacity=".5"/>
-          <g clip-path="url(#cL)"><circle cx="117" cy="112" r="25" fill="#fffdf6"/><g class="pupil"><circle cx="120" cy="114" r="11" fill="#5a3b26"/><circle cx="120" cy="114" r="6.5" fill="#1c1411"/><circle cx="124" cy="109" r="3.4" fill="#fff"/></g><path class="rest" d="M90 84h54v15q-27-9-54 2Z" fill="#6aa974"/><rect class="lid" x="90" y="86" width="54" height="54" fill="#6aa974"/></g>
-          <g clip-path="url(#cR)"><circle cx="183" cy="112" r="25" fill="#fffdf6"/><g class="pupil"><circle cx="180" cy="114" r="11" fill="#5a3b26"/><circle cx="180" cy="114" r="6.5" fill="#1c1411"/><circle cx="184" cy="109" r="3.4" fill="#fff"/></g><path class="rest" d="M156 84h54v17q-27-11-54-2Z" fill="#64a26f"/><rect class="lid" x="156" y="86" width="54" height="54" fill="#64a26f"/></g>
-          <g fill="none" stroke="#26343a" stroke-width="5" stroke-linecap="round"><circle cx="117" cy="112" r="27"/><circle cx="183" cy="112" r="27"/><path d="M144 107q6-5 12 0M90 106l-21-3M210 106l21-3"/></g>
-          <path class="shut" d="M99 116q18 13 36 0M165 116q18 13 36 0" fill="none" stroke="#2f5b40" stroke-width="5" stroke-linecap="round"/>
-          <path class="shine" d="M101 98q6-7 14-8M167 98q6-7 14-8" fill="none" stroke="#fff" stroke-width="3" stroke-linecap="round" opacity=".55"/>
-          <path class="brow brow-l" d="M91 76q22-15 46-5" fill="none" stroke="url(#gHair)" stroke-width="9" stroke-linecap="round"/>
-          <path class="brow brow-r" d="M163 71q24-10 46 5" fill="none" stroke="url(#gHair)" stroke-width="9" stroke-linecap="round"/>
-          <path class="mouth" d="M128 176q22 17 44 0" fill="none" stroke="#28523a" stroke-width="5" stroke-linecap="round"/>
-          <path class="mouth-happy" d="M122 172q28 40 56 0Z" fill="#7a2b2b" stroke="#28523a" stroke-width="3" stroke-linejoin="round"/>
-          <path class="mouth-bad" d="M130 187q20-14 40 0" fill="none" stroke="#28523a" stroke-width="5" stroke-linecap="round"/>
-          <g class="mouth-talk"><ellipse cx="150" cy="184" rx="18" ry="13" fill="#7a2b2b" stroke="#28523a" stroke-width="3"/><ellipse cx="150" cy="191" rx="10" ry="4" fill="#e58a80"/></g>
-          <path class="tache" d="M150 154c-13-9-36-6-47 8-4 5-10 7-16 5 5 11 20 15 34 12 12-2 23-7 29-14 6 7 17 12 29 14 14 3 29-1 34-12-6 2-12 0-16-5-11-14-34-17-47-8Z" fill="url(#gHair)"/>
-          <ellipse cx="150" cy="144" rx="15" ry="12" fill="#5fa56d"/><ellipse cx="145" cy="139" rx="5" ry="3.4" fill="#b9e4ae" opacity=".8"/>
-        </g>
-      </g>
-      <g class="arm arm-l"><path d="M80 238C52 252 44 272 62 288" fill="none" stroke="#c9663d" stroke-width="28" stroke-linecap="round"/><path d="M52 281h36c10 0 16 5 16 10s-4 9-10 9H54c-9 0-14-5-14-10s5-9 12-9Z" fill="#74b57b"/><path d="M80 288v8M91 288v8" stroke="#4f9364" stroke-width="2.4" stroke-linecap="round"/></g>
-      <g class="arm arm-r"><path d="M220 238C248 252 256 272 238 288" fill="none" stroke="#c05c35" stroke-width="28" stroke-linecap="round"/><path d="M248 281h-36c-10 0-16 5-16 10s4 9 10 9h40c9 0 14-5 14-10s-5-9-12-9Z" fill="#68aa72"/><path d="M220 288v8M209 288v8" stroke="#4f9364" stroke-width="2.4" stroke-linecap="round"/></g>
-      <g class="laptop"><rect x="98" y="232" width="104" height="66" rx="8" fill="#c9d3d6"/><rect x="98" y="232" width="104" height="66" rx="8" fill="none" stroke="#93a3a8" stroke-width="2"/><circle cx="150" cy="265" r="8" fill="#7dbd80"/><rect x="88" y="294" width="124" height="6" rx="3" fill="#93a3a8"/></g>
-      <g class="arm-wave"><path d="M222 240C256 236 268 208 262 178" fill="none" stroke="#c05c35" stroke-width="28" stroke-linecap="round"/><g class="palm"><path d="M246 164c-4-16-3-30 3-31s6 9 7 17c0-12 1-23 7-23s7 10 6 23c3-9 5-18 11-17s3 14 0 25c3-3 8-4 10 0s-7 20-18 24c-12 3-23-5-26-18Z" fill="#74b57b" stroke="#4f9364" stroke-width="2" stroke-linejoin="round"/></g></g>
-      <g class="arm-ear"><path d="M222 242C268 236 280 190 256 152" fill="none" stroke="#c05c35" stroke-width="28" stroke-linecap="round"/><path d="M240 150c-6-18 0-44 12-46 14-2 22 18 18 38-2 12-24 20-30 8Z" fill="#74b57b" stroke="#4f9364" stroke-width="2"/></g>
-      <g class="zzz" fill="var(--soft)" font-size="30" font-weight="700"><text x="236" y="62">z</text><text x="258" y="34" font-size="20">z</text></g>
-    </svg>
+    <canvas id="fred" data-mood="idle" role="img" aria-label="Fred, a round green fellow with glasses, a big moustache, a cardigan and a tie"></canvas>
+    <div class="zzz" aria-hidden="true"><i>z</i><i>z</i><i>z</i></div>
     <div id="helpers" aria-label="Helpers at work"></div>
   </div>
   <div id="desk">
@@ -229,11 +169,21 @@ code { font: 13px/1.5 ui-monospace, Menlo, monospace; overflow-wrap: anywhere; }
   </div>
 </main>
 
+<script src="/fred.js"></script>
 <script>
 const $ = id => document.getElementById(id);
 const make = (tag, cls, text) => { const n = document.createElement(tag); if (cls) n.className = cls; if (text != null) n.textContent = text; return n; };
 const LABEL = { queued: 'Queued', running: 'Working', done: 'Done', failed: 'Failed', cancelled: 'Cancelled', interrupted: 'Interrupted' };
 const drawn = {};
+let figure = null;
+function wakeFigure() {
+  figure = window.animateFred ? animateFred($('fred')) : null;
+  $('fred').addEventListener('lost', () => { // the graphics chip was reset, so start on a clean canvas
+    const fresh = $('fred').cloneNode(); $('fred').replaceWith(fresh); setTimeout(wakeFigure, 500);
+  }, { once: true });
+  figure?.mood($('fred').dataset.mood);
+}
+wakeFigure();
 let state = null, version = null, selected = null, abort = null, online = true, shownEvents = '', lastBusy = Date.now();
 if (/^#F-\d+$/.test(location.hash)) selected = location.hash.slice(1);
 
@@ -265,6 +215,7 @@ function drawFred() {
   if (online && !state) return;
   const [m, line, sub] = mood();
   $('fred').dataset.mood = m;
+  figure?.mood(m);
   if ($('line').textContent !== line) $('line').textContent = line;
   $('line').classList.toggle('long', line.length > 90);
   $('sub').textContent = sub;
@@ -277,9 +228,7 @@ function drawFred() {
     let el = [...box.children].find(e => e.dataset.id === s.id);
     if (!el) {
       el = make('figure'); el.dataset.id = s.id;
-      const mini = $('fred').cloneNode(true);
-      mini.removeAttribute('id'); mini.dataset.mood = 'working'; mini.setAttribute('aria-hidden', 'true');
-      el.append(make('figcaption', '', s.name), mini);
+      el.append(make('figcaption', '', s.name), make('i'));
       box.append(el);
     }
     el.title = s.activity || '';
@@ -560,9 +509,7 @@ $('voice').onchange = () => { localStorage.voice = $('voice').value; };
 
 addEventListener('pointermove', e => {
   const r = $('fred').getBoundingClientRect();
-  const dx = e.clientX - (r.left + r.width / 2), dy = e.clientY - (r.top + r.height * .38), d = Math.hypot(dx, dy) || 1;
-  const k = Math.min(9, d / 25);
-  for (const p of $('fred').querySelectorAll('.pupil')) p.style.transform = `translate(${dx / d * k}px, ${dy / d * k}px)`;
+  figure?.look((e.clientX - r.left - r.width / 2) / 420, -(e.clientY - r.top - r.height * .4) / 420);
 });
 async function drawMac() {
   const m = await fetch('/api/mac').then(r => r.json()).catch(() => null);

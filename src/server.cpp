@@ -109,9 +109,13 @@ void routes(httplib::Server& http, Fred& fred, Mcp& mcp, const Config& config) {
         auto html = read_file(page);
         if (!html) throw std::runtime_error("public/index.html is missing");
         res.set_header("Cache-Control", "no-store");
-        res.set_header("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'self'; img-src data:; "
+        res.set_header("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; script-src 'self' 'unsafe-inline'; connect-src 'self'; img-src data:; "
                                                   "frame-ancestors 'none'; base-uri 'none'; form-action 'none'");
         res.set_content(*html, "text/html; charset=utf-8");
+    });
+    http.Get("/fred.js", [script = config.root / "public" / "fred.js"](const Request&, Response& res) {
+        res.set_header("Cache-Control", "no-store");
+        res.set_content(read_file(script).value_or(""), "text/javascript; charset=utf-8");
     });
 
     http.Get("/api/state", [&](const Request& req, Response& res) {
