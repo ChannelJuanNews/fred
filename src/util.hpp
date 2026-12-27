@@ -65,6 +65,9 @@ struct Config {
     fs::path default_cwd;
     std::map<std::string, EngineConfig> engines;
     std::string engine = "claude"; // the one used unless a job says otherwise
+    std::string network_name;                 // what other Freds call this one; empty means the computer's name
+    std::string network_address = "0.0.0.0"; // where other Freds may reach this one, once the owner sets up a network
+    int network_port() const { return port + 2; }
     int self_port() const { return port + 1; } // where running jobs reach their own tools
 
     static Config load();

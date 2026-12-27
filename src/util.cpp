@@ -200,6 +200,8 @@ Config Config::load() {
     if (!c.owner_email.empty() && (std::count(c.owner_email.begin(), c.owner_email.end(), '@') != 1 || !std::all_of(c.owner_email.begin(), c.owner_email.end(), plain)))
         throw std::runtime_error(path.string() + ": \"owner_email\" must be one plain email address");
     word("engine", c.engine);
+    word("network_name", c.network_name);
+    word("network_address", c.network_address);
     for (const char* name : {"claude", "codex", "gemini", "opencode"}) c.engines[name] = {name, name, "", {name}, {}, {}, {}};
     word("model", c.engines["claude"].model); // from before there were other engines
     if (given("engines", at(j, "engines").is_object(), "a list of engines by name"))

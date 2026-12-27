@@ -497,9 +497,10 @@ static void talk(Server& s) {
 
 // Acting as root, with a stand-in for osascript: nothing here runs as root or shows a box.
 static void admin(Server& s) {
+    const std::string nap = std::to_string(100000 + PORT); // so that several builds can be tested at once
     fs::path script = TMP / "osascript", asked = TMP / "asked.txt";
     std::ofstream(script) << "#!/bin/sh\nwhile [ \"$1\" != -- ]; do shift; done\nprintf '%s\\n%s\\n' \"$2\" \"$3\" >> '" << asked.string() << "'\n"
-        "case $2 in *REFUSE*) echo '0:1: execution error: User canceled. (-128)' >&2; exit 1;; *BREAK*) echo 'execution error: no such thing (3)' >&2; exit 1;; *WAIT*) sleep 4803;; esac\necho \"did $2\"\n";
+        "case $2 in *REFUSE*) echo '0:1: execution error: User canceled. (-128)' >&2; exit 1;; *BREAK*) echo 'execution error: no such thing (3)' >&2; exit 1;; *WAIT*) sleep " << nap << ";; esac\necho \"did $2\"\n";
     fs::permissions(script, fs::perms::owner_all);
     setenv("FRED_OSASCRIPT", script.c_str(), 1);
     s.start();
@@ -529,12 +530,12 @@ static void admin(Server& s) {
     for (int i = 0; i < 50 && !fs::exists(TMP / "work" / ("mcp-" + b)); ++i) std::this_thread::sleep_for(100ms);
     std::thread waiting([&] { call(b, "run_as_admin", {{"command", "WAIT"}, {"reason", "x"}}); });
     std::this_thread::sleep_for(700ms);
-    CHECK(std::system("/usr/bin/pgrep -f '^sleep 4803' >/dev/null") == 0);
+    CHECK(std::system(("/usr/bin/pgrep -f '^sleep " + nap + "' >/dev/null").c_str()) == 0);
     CHECK(call(a, "admin_result", {{"request", 4}}).is_null());
     s.post("/api/jobs/" + b + "/cancel");
     waiting.join();
     std::this_thread::sleep_for(300ms);
-    CHECK(std::system("/usr/bin/pgrep -f '^sleep 4803' >/dev/null") != 0);
+    CHECK(std::system(("/usr/bin/pgrep -f '^sleep " + nap + "' >/dev/null").c_str()) != 0);
     CHECK(call(b, "run_as_admin", {{"command", "ls"}, {"reason", "x"}}).is_null()); // it is over
     s.stop();
 }
@@ -634,10 +635,163 @@ static void engines(Server& s) {
     s.stop();
 }
 
+// Three Freds on one machine, talking through relays that keep a tape, which can be played back.
+static void network(Server&) {
+    const fs::path base = TMP;
+    const int port = PORT;
+    Server freds[3];
+    const char* names[] = {"Ada", "Bo", "Cy"};
+    auto at_ = [&](int i) -> Server& {
+        TMP = base / names[i], PORT = port + 3 * i;
+        setenv("FRED_CONFIG", (TMP / "config.json").c_str(), 1);
+        setenv("FRED_DATA", (TMP / "data").c_str(), 1);
+        return freds[i];
+    };
+    for (int i = 0; i < 3; ++i) {
+        at_(i);
+        fs::create_directories(TMP / "work/private");
+        configure(60, 3);
+        edit(TMP / "config.json", [&](json& j) { j["network_name"] = names[i], j["network_address"] = i == 1 ? "::1" : "127.0.0.1"; });
+        freds[i].start();
+    }
+    auto place = [&](int i) { return "127.0.0.1:" + std::to_string(port + 3 * i + 2); };
+    auto knock = [&](int i, const std::string& body) {
+        httplib::Client c(i == 1 ? "::1" : "127.0.0.1", port + 3 * i + 2);
+        auto r = c.Post("/fred", body, "application/octet-stream");
+        return r ? r->status : 0;
+    };
+    std::mutex mutex;
+    std::vector<std::string> heard;
+    httplib::Server relays[3]; // each on the loopback address its Fred does not use, so they always meet through one
+    std::vector<std::thread> relaying;
+    for (int i = 0; i < 3; ++i) {
+        relays[i].set_payload_max_length(64 << 20);
+        relays[i].Post("/fred", [&, i](const httplib::Request& req, httplib::Response& res) {
+            httplib::Client c(i == 1 ? "::1" : "127.0.0.1", port + 3 * i + 2);
+            c.set_read_timeout(60);
+            auto r = c.Post("/fred", req.body, "application/octet-stream");
+            std::lock_guard lock(mutex);
+            heard.push_back(req.body);
+            if (r) heard.push_back(r->body), res.status = r->status, res.set_content(r->body, "application/octet-stream");
+            else res.status = 502;
+        });
+        CHECK(relays[i].bind_to_port(i == 1 ? "127.0.0.1" : "::1", port + 3 * i + 2));
+        relaying.emplace_back([&relays, i] { relays[i].listen_after_bind(); });
+    }
+
+    // Nothing is open until the owner asks for it
+    CHECK(knock(1, "hello") == 0);
+    CHECK(at_(1).get("/api/network")["on"] == false);
+    std::string code = str(at_(1).post("/api/network/code"), "code");
+    CHECK(code.size() == 14 && knock(1, "hello") == 403 && knock(1, "") == 403 && knock(1, "J" + std::string(200, 'x')) == 403 && knock(1, "M" + std::string(200, 'x')) == 403);
+    std::string through = place(1);
+    CHECK(str(at_(0).post("/api/network/join", {{"code", "AAAA-AAAA-AAAA"}, {"address", through}}), "error").find("did not work") != std::string::npos);
+    CHECK(!str(at_(0).post("/api/network/join", {{"code", "AAAA"}, {"address", through}}), "error").empty());
+    std::string typed = code;
+    std::transform(typed.begin(), typed.end(), typed.begin(), [](unsigned char c) { return std::tolower(c); });
+    CHECK(str(at_(0).post("/api/network/join", {{"code", typed}, {"address", through}}), "joined") == "Bo");
+    CHECK(!str(at_(2).post("/api/network/join", {{"code", code}, {"address", place(1)}}), "error").empty()); // once only
+
+    // The third joins through the second, and is introduced to the first
+    code = str(at_(1).post("/api/network/code"), "code");
+    CHECK(at_(2).post("/api/network/join", {{"code", code}, {"address", place(1)}})["freds"] == 3);
+    auto id_of = [&](int from, const std::string& name) {
+        json known = at_(from).get("/api/network");
+        for (const json& f : known["freds"])
+            if (str(f, "name") == name) return truthy(f, "online") ? str(f, "id") : std::string();
+        return std::string();
+    };
+    auto eventually = [](const std::function<bool()>& f) {
+        for (int i = 0; i < 250; ++i, std::this_thread::sleep_for(100ms))
+            if (f()) return true;
+        return false;
+    };
+    CHECK(eventually([&] { return !id_of(0, "Cy").empty() && !id_of(2, "Ada").empty(); }));
+
+    // The owner uses the second one from the first one's window
+    std::string bo = id_of(0, "Bo"), there = "/api/freds/" + bo;
+    std::string id = str(at_(0).post(there + "/jobs", {{"task", "A very recognisable errand"}}), "id");
+    CHECK(id == "F-1" && eventually([&] { return str(at_(0).get(there + "/jobs/" + id), "status") == "done"; }));
+    CHECK(at_(0).get("/api/state")["jobs"].empty() && at_(1).get("/api/state")["jobs"].size() == 1);
+    CHECK(at_(0).get(there + "/state")["jobs"].size() == 1);
+    for (const char* no : {"/network", "/freds/x/state", "/texts/status", "/%6eetwork", "/jobs/../network"}) CHECK(!str(at_(0).get(there + no), "error").empty());
+
+    // One Fred's job asks another
+    std::string mine = at_(0).ask("SLOW mine"), self = "/self/" + mine;
+    at_(0).until(mine, "running");
+    CHECK(eventually([&] { return fs::exists(base / "Ada/work" / ("mcp-" + mine)); }));
+    auto call = [&](int from, const std::string& path, const char* name, const json& args) {
+        json r = at_(from).tool(path, name, args);
+        return good(r) ? json::parse(str(r["content"][0], "text")) : json();
+    };
+    CHECK(call(0, self, "list_freds", json::object()).size() == 2);
+    json asked = call(0, self, "ask_fred", {{"fred", "bo"}, {"task", "Count the sheep"}});
+    json answer = call(0, self, "fred_result", {{"fred", "Bo"}, {"job", str(asked, "id")}});
+    CHECK(str(answer, "status") == "done" && str(answer, "result").find("Count the sheep") != std::string::npos);
+    CHECK(str(at_(1).get("/api/jobs/" + str(asked, "id")), "from") == "Fred on Ada");
+    CHECK(call(0, self, "fred_result", {{"fred", "Bo"}, {"job", id}}).is_null()); // not a job it asked for
+    CHECK(call(0, self, "ask_fred", {{"fred", "Nobody"}, {"task", "x"}}).is_null());
+    asked = call(0, self, "ask_fred", {{"fred", "Bo"}, {"task", "SLOW errand"}});
+    CHECK(eventually([&] { return fs::exists(base / "Bo/work" / ("mcp-" + str(asked, "id"))); }));
+    CHECK(call(1, "/self/" + str(asked, "id"), "ask_fred", {{"fred", "Ada"}, {"task", "x"}}).is_null()); // no passing it back
+
+    // Files, in more than one piece
+    std::string contents(9'000'000, '\0');
+    for (size_t i = 0; i < contents.size(); ++i) contents[i] = static_cast<char>(i * 7 + i / 251);
+    std::ofstream(base / "Ada/work/big one.bin", std::ios::binary) << contents;
+    for (const char* name : {"big one.bin", "big one 2.bin"}) {
+        json sent = call(0, self, "send_file", {{"fred", "Bo"}, {"path", "big one.bin"}});
+        CHECK(fs::path(str(sent, "path_there")) == base / "Bo/data/inbox/Ada" / name && read_file(str(sent, "path_there")) == contents);
+    }
+    std::ofstream(base / "Ada/work/empty") << "";
+    CHECK(fs::exists(str(at_(0).post("/api/network/send", {{"fred", "Bo"}, {"path", (base / "Ada/work/empty").string()}}), "path_there")));
+    CHECK(call(0, self, "send_file", {{"fred", "Bo"}, {"path", (base / "Ada/data/network/identity").string()}}).is_null());
+    CHECK((fs::status(base / "Ada/data/network/identity").permissions() & (fs::perms::group_all | fs::perms::others_all)) == fs::perms::none);
+
+    // Someone listening in learns nothing, and playing it back or changing it does nothing
+    std::vector<std::string> tape;
+    {
+        std::lock_guard lock(mutex);
+        tape = heard;
+    }
+    CHECK(tape.size() > 10);
+    size_t jobs_before = at_(1).get("/api/state")["jobs"].size();
+    for (std::string& m : tape) {
+        CHECK(m.find("errand") == std::string::npos && m.find("Count the sheep") == std::string::npos && m.find("members") == std::string::npos);
+        if (m.empty() || m[0] != 'M' || m.size() > 1'000'000) continue;
+        CHECK(knock(1, m) == 403);
+        m.back() ^= 1;
+        CHECK(knock(1, m) == 403);
+        m.back() ^= 1;
+        CHECK(knock(2, m) == 403);
+    }
+    at_(1).stop();
+    CHECK(str(at_(0).post(there + "/jobs", {{"task", "x"}}), "error").find("Bo") != std::string::npos);
+    at_(1).start(); // still knows everyone, and still knows what it has already heard
+    CHECK(eventually([&] { return !id_of(1, "Ada").empty() && !id_of(0, "Bo").empty(); }));
+    for (const std::string& m : tape)
+        if (!m.empty() && m[0] == 'M' && m.size() < 1'000'000) knock(1, m);
+    CHECK(at_(1).get("/api/state")["jobs"].size() == jobs_before);
+
+    // Removed by one, refused by all, until invited again
+    CHECK(str(at_(0).post("/api/network/remove", {{"fred", "Cy"}}), "removed") == "Cy");
+    CHECK(eventually([&] { return id_of(1, "Cy").empty() && at_(1).get("/api/network")["freds"].size() == 1; }));
+    CHECK(at_(2).get("/api/network")["freds"].empty());
+    code = str(at_(0).post("/api/network/code"), "code");
+    CHECK(str(at_(2).post("/api/network/join", {{"code", code}, {"address", place(0)}}), "joined") == "Ada");
+    CHECK(eventually([&] { return !id_of(1, "Cy").empty() && !id_of(2, "Bo").empty(); }));
+    at_(2).post("/api/network/leave");
+    CHECK(eventually([&] { return at_(0).get("/api/network")["freds"].size() == 1 && at_(1).get("/api/network")["freds"].size() == 1; }));
+
+    for (int i = 0; i < 3; ++i) at_(i).stop();
+    for (auto& r : relays) r.stop();
+    for (auto& t : relaying) t.join();
+}
+
 int main(int argc, char** argv) {
     signal(SIGPIPE, SIG_IGN);
     const std::vector<std::pair<std::string, void (*)(Server&)>> parts = {
-        {"units", units}, {"jobs", jobs}, {"queue", queue}, {"access", access}, {"routines", routines}, {"limits", limits}, {"email", email}, {"talk", talk}, {"engines", engines}, {"admin", admin}};
+        {"units", units}, {"jobs", jobs}, {"queue", queue}, {"access", access}, {"routines", routines}, {"limits", limits}, {"email", email}, {"talk", talk}, {"engines", engines}, {"admin", admin}, {"network", network}}; // network last, as it uses more ports
     if (argc < 2) {
         std::vector<pid_t> children;
         for (const auto& [name, part] : parts)
@@ -657,7 +811,7 @@ int main(int argc, char** argv) {
     while (index < parts.size() && parts[index].first != argv[1]) ++index;
     if (index == parts.size()) return std::cerr << "No such part: " << argv[1] << std::endl, 2;
     TMP = BUILD / "test" / argv[1];
-    PORT = std::atoi(std::getenv("TEST_PORT") ? std::getenv("TEST_PORT") : "4791") + 2 * static_cast<int>(index);
+    PORT = std::atoi(std::getenv("TEST_PORT") ? std::getenv("TEST_PORT") : "4791") + 3 * static_cast<int>(index);
     fs::remove_all(TMP);
     fs::create_directories(TMP / "work/private");
     fs::create_directories(TMP / "work/sub");

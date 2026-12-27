@@ -30,6 +30,7 @@ public:
     // Everything the dashboard shows. Blocks until something is newer than `since`.
     json state(std::optional<unsigned long long> since, const std::string& selected);
 
+    int working(); // how many jobs are running
     json engines();
     bool confined(const std::string& engine) const { auto e = config_.engines.find(engine); return e == config_.engines.end() || e->second.type != "claude"; }
     json use_engine(const std::string& name); // for new jobs and conversation, from now on

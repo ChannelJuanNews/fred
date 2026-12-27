@@ -2,10 +2,10 @@
 # make test     build and run the tests against a throwaway copy
 # make install  put the new build in bin/ (then run: bin/fred install)
 CXX      := clang++
-CXXFLAGS := -std=c++20 -O2 -g -Wall -Wextra -Wshadow -MMD -MP -Isrc -isystem third_party $(EXTRA)
+CXXFLAGS := -std=c++20 -O2 -g -Wall -Wextra -Wshadow -MMD -MP -Isrc -isystem third_party -isystem third_party/monocypher $(EXTRA)
 B        ?= build
-CORE     := util when memory process engine mac fred mcp server
-OBJECTS  := $(CORE:%=$(B)/%.o)
+CORE     := util when memory process engine mac net fred mcp server
+OBJECTS  := $(CORE:%=$(B)/%.o) $(B)/monocypher.o
 
 $(B)/fred: $(B)/main.o $(OBJECTS)
 	$(CXX) $(CXXFLAGS) -o $@ $^
@@ -28,6 +28,9 @@ $(B)/test_fred: $(B)/test_fred.o $(B)/util.o $(B)/when.o $(B)/process.o $(B)/eng
 
 $(B)/fake_claude: $(B)/fake_claude.o
 	$(CXX) $(CXXFLAGS) -o $@ $^
+
+$(B)/monocypher.o: third_party/monocypher/monocypher.c | $(B)
+	clang -std=c99 -O2 $(EXTRA) -c -o $@ $<
 
 $(B)/%.o: src/%.cpp | $(B)
 	$(CXX) $(CXXFLAGS) -c -o $@ $<

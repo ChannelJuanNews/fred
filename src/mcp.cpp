@@ -1,5 +1,8 @@
 #include "mcp.hpp"
 
+#include <chrono>
+#include <thread>
+
 #include "mac.hpp"
 
 namespace {
@@ -65,6 +68,20 @@ const json& tools_for_himself() {
     return tools;
 }
 
+const json& tools_with_others() {
+    static const json who = text("The other Fred's name, as list_freds gives it.");
+    static const json tools = json::array({
+        tool("list_freds", "List the Freds on the owner's other Macs, whether each can be reached, and how busy he is.", json::object(), json::array(), true),
+        tool("ask_fred", "Hand work to the Fred on another of the owner's Macs, for something that has to happen there or that he knows. He cannot see this job or its files. Returns a job number; use fred_result to get his answer.",
+             {{"fred", who}, {"title", text("Short label.")}, {"task", text("Complete, self-contained instructions, including what \"done\" looks like.")}}, json::array({"fred", "task"})),
+        tool("fred_result", "Wait up to 45 seconds for work you handed to another Fred, and return his answer. Call again if he is not finished.",
+             {{"fred", who}, {"job", text("The job number ask_fred returned.")}}, json::array({"fred", "job"}), true),
+        tool("send_file", "Copy a file to another of the owner's Macs, up to 2 GB. Returns where it landed there, which you can mention when you ask him to use it.",
+             {{"fred", who}, {"path", text("Absolute path of the file on this Mac.")}}, json::array({"fred", "path"})),
+    });
+    return tools;
+}
+
 // Only in conversation, so ordinary jobs cannot multiply.
 const json& start_job() {
     static const json one = tool("start_job", "Start a separate background job for something the owner just asked for that takes a while. It cannot see this conversation, and nobody relays its result, so if the owner wants to hear the outcome, say in the task to use text_owner, email or notify_owner.",
@@ -106,6 +123,8 @@ std::optional<json> Mcp::handle(const json& msg, const std::string& job) {
     } else if (method == "tools/list") {
         json tools = job.empty() ? tools_for_others() : tools_for_himself();
         if (!job.empty() && truthy(fred_.job(job), "talk")) tools.push_back(start_job());
+        if (!job.empty() && net_.has_others())
+            for (const json& t : tools_with_others()) tools.push_back(t);
         out["result"] = {{"tools", tools}};
     } else if (method == "tools/call") {
         out["result"] = call(str(params, "name"), at(params, "arguments"), job);
@@ -138,6 +157,39 @@ json Mcp::for_others(const std::string& name, const json& a) {
     throw BadRequest("Unknown tool: " + clip(name, 60));
 }
 
+json Mcp::with_others(const std::string& name, const json& a, const json& job) {
+    bool confined = fred_.confined(str(job, "engine"));
+    if (name == "list_freds") {
+        json out = json::array(), network = net_.status();
+        for (const json& f : network["freds"]) out.push_back(slice(f, {"name", "online", "busy"}));
+        return out;
+    }
+    if (name == "fred_result") {
+        for (int i = 0;; ++i) {
+            json r = net_.ask(str(a, "fred"), {{"kind", "result"}, {"job", str(a, "job")}});
+            std::string s = str(r, "status");
+            if (i >= 14 || (s != "queued" && s != "running")) return r;
+            std::this_thread::sleep_for(std::chrono::seconds(3));
+        }
+    }
+    if (str(job, "status") != "running") throw BadRequest("Only a running job can do this");
+    if (name == "ask_fred") {
+        // Otherwise two Freds could pass work back and forth forever, at a cost
+        if (str(job, "via") == "fred") throw BadRequest("This job already came from another Fred, so do it here, or say in your report what someone else should do");
+        json head = {{"kind", "ask"}, {"task", str(a, "task")}, {"title", str(a, "title")}};
+        if (confined) head["confined"] = true, head["engine"] = str(job, "engine");
+        return net_.ask(str(a, "fred"), head);
+    }
+    fs::path path = expand(str(a, "path"), str(job, "cwd"));
+    std::error_code err;
+    path = fs::canonical(path, err);
+    if (err) throw BadRequest("There is no such file");
+    // The sandbox does not cover this, since Fred himself does the reading
+    if (within(path, fs::weakly_canonical(net_.folder()))) throw BadRequest("That file is private to this Fred");
+    if (confined && !within(path, fs::weakly_canonical(str(job, "cwd")))) throw BadRequest("From this AI, only files in the job's folder can be sent");
+    return net_.send_file(str(a, "fred"), path);
+}
+
 json Mcp::for_himself(const std::string& name, const json& a, const std::string& id) {
     json job = fred_.job(id); // also confirms the job exists
     std::string source = id + " for " + str(job, "from");
@@ -151,6 +203,7 @@ json Mcp::for_himself(const std::string& name, const json& a, const std::string&
     if (name == "remove_routine") return slice(fred_.remove_routine(str(a, "id")), {"id", "title"});
     if (name == "text_owner") return fred_.text_owner(id, str(a, "message"));
     if (name == "start_job" && truthy(job, "talk")) return report(fred_.delegate(str(a, "task"), "Fred, for you", "talk", str(a, "title"), str(a, "cwd"), str(job, "engine")));
+    if (name == "list_freds" || name == "ask_fred" || name == "fred_result" || name == "send_file") return with_others(name, a, job);
     if (name == "mac_status") return mac_status(true);
     if (name == "run_as_admin") return fred_.run_as_admin(id, str(a, "command"), str(a, "reason"));
     if (name == "admin_result") return fred_.admin_result(id, at(a, "request").is_number_integer() ? a["request"].get<int>() : 0);

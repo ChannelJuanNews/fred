@@ -11,6 +11,7 @@
 #include "fred.hpp"
 #include "mac.hpp"
 #include "mcp.hpp"
+#include "net.hpp"
 
 namespace {
 using httplib::Request;
@@ -104,6 +105,72 @@ void self_routes(httplib::Server& http, Fred& fred, Mcp& mcp) {
     http.Get(path, no_stream);
 }
 
+// What this Fred does for another one. A request of kind "owner" comes from the owner, sitting at that Fred's window, and
+// may use everything this window can. One of kind "fred" comes from a job there, which may only hand over work and see how it went.
+json answer(Fred& fred, const Config& config, const Net::Request& request) {
+    const json& head = request.head;
+    std::string kind = str(head, "kind"), from = "Fred on " + request.from;
+    if (kind == "ask") {
+        std::string engine = str(head, "engine");
+        // A sandboxed job over there must not get an unsandboxed one here
+        if (truthy(head, "confined") && !fred.confined(engine)) throw BadRequest("That needs the same sandboxed AI on this Mac");
+        json j = fred.delegate(str(head, "task"), from, "fred", str(head, "title"), "", engine);
+        return slice(j, {"id", "status"});
+    }
+    if (kind == "result") {
+        json j = fred.job(str(head, "job"));
+        if (str(j, "via") != "fred" || str(j, "from") != clip(from, 60)) throw BadRequest("That job came from someone else");
+        return slice(j, {"id", "title", "status", "activity", "result"});
+    }
+    if (kind == "owner") {
+        std::string path = str(head, "path"), method = str(head, "method");
+        // No hopping on to a third, and nothing about this Mac's own network or texting
+        for (const char* own : {"/api/freds", "/api/network", "/api/texts"})
+            if (path.rfind(own, 0) == 0) throw BadRequest("Do that at that Mac");
+        if (path.rfind("/api/", 0) != 0 || path.find("..") != std::string::npos || path.substr(0, path.find('?')).find('%') != std::string::npos) throw BadRequest("Not found");
+        httplib::Client c("127.0.0.1", config.port);
+        c.set_read_timeout(40);
+        auto r = method == "POST" ? c.Post(path, dump(at(head, "body")), "application/json") : c.Get(path);
+        if (!r) throw BadRequest("Fred is not ready there");
+        return {{"status", r->status}, {"body", r->body}};
+    }
+    throw BadRequest("This Fred does not know how to do that. He may need an update");
+}
+
+void network_routes(httplib::Server& http, Net& net) {
+    http.Get("/api/network", [&](const Request&, Response& res) { send(res, 200, net.status()); });
+    http.Post("/api/network/code", [&](const Request&, Response& res) { send(res, 200, net.open_door()); });
+    http.Post("/api/network/close", [&](const Request&, Response& res) { net.close_door(); send(res, 200, json::object()); });
+    http.Post("/api/network/join", [&](const Request& req, Response& res) {
+        json b = body(req);
+        send(res, 200, net.join(str(b, "code"), str(b, "address")));
+    });
+    http.Post("/api/network/remove", [&](const Request& req, Response& res) { send(res, 200, net.remove(str(body(req), "fred"))); });
+    http.Post("/api/network/send", [&](const Request& req, Response& res) {
+        json b = body(req);
+        send(res, 200, net.send_file(str(b, "fred"), str(b, "path")));
+    });
+    http.Post("/api/network/leave", [&](const Request&, Response& res) { net.leave(); send(res, 200, json::object()); });
+
+    // Everything this window can do here, done by another Fred instead
+    const char* path = R"(/api/freds/([0-9a-f]{64})(/.+))";
+    auto pass = [&](const Request& req, Response& res) {
+        json head = {{"kind", "owner"}, {"method", req.method}, {"path", "/api" + req.target.substr(std::string("/api/freds/").size() + 64)}};
+        if (req.method == "POST") head["body"] = body(req);
+        json out;
+        try {
+            out = net.ask(req.matches[1], head);
+        } catch (const BadRequest& e) {
+            return send(res, 502, {{"error", e.what()}});
+        }
+        res.status = at(out, "status").is_number_integer() ? out["status"].get<int>() : 502;
+        res.set_header("Cache-Control", "no-store");
+        res.set_content(str(out, "body"), "application/json; charset=utf-8");
+    };
+    http.Get(path, pass);
+    http.Post(path, pass);
+}
+
 void routes(httplib::Server& http, Fred& fred, Mcp& mcp, const Config& config) {
     http.Get("/", [page = config.root / "public" / "index.html"](const Request&, Response& res) {
         auto html = read_file(page);
@@ -178,7 +245,10 @@ int serve(const Config& config) {
     guard(self, config.self_port());
 
     Fred fred(config); // after the port is bound, so a second copy exits before touching any jobs
-    Mcp mcp(fred);
+    Net net(config);
+    Mcp mcp(fred, net);
+    network_routes(http, net);
+    net.start([&](const Net::Request& r) { return answer(fred, config, r); }, [&] { return fred.working(); });
     routes(http, fred, mcp, config);
     self_routes(self, fred, mcp);
     const fs::path pidfile = config.data / "fred.pid";
@@ -186,6 +256,7 @@ int serve(const Config& config) {
     std::thread([&] {
         int sig = 0;
         sigwait(&stop, &sig);
+        net.stop();
         fred.shutdown();
         self.stop();
         http.stop();

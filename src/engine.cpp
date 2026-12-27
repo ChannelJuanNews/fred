@@ -102,7 +102,7 @@ const char* const SANDBOX = R"((version 1)
 (deny file-read* (subpath (string-append (param "HOME") "/.ssh")) (subpath (string-append (param "HOME") "/.aws")) (subpath (string-append (param "HOME") "/.gnupg"))
   (subpath (string-append (param "HOME") "/Library/Messages")) (subpath (string-append (param "JOB") "/.gemini")) (literal (string-append (param "FRED_DATA") "/phone")))
 ; Other jobs' keys to their tools. (Arguments and environments of running programs cannot be hidden, so a key worth more than this job's own is never put there.)
-(deny file-read-data (subpath (string-append (param "FRED_DATA") "/engines")))
+(deny file-read-data (subpath (string-append (param "FRED_DATA") "/engines")) (subpath (string-append (param "FRED_DATA") "/network")))
 (allow file-read-data (subpath (param "OWN")))
 ; Fred's main port could start an unconfined job, and these could start an unconfined program
 (deny network-outbound (remote ip (param "FRED_PORT")))

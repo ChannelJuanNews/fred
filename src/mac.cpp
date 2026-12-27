@@ -46,6 +46,10 @@ json mac_status(bool with_processes) {
     if (host_statistics64(mach_host_self(), HOST_VM_INFO64, reinterpret_cast<host_info64_t>(&vm), &count) == KERN_SUCCESS) {
         // What Activity Monitor calls memory used: apps, wired and compressed
         double pages = static_cast<double>(vm.internal_page_count) - vm.purgeable_count + vm.wire_count + vm.compressor_page_count;
+        int level = 1; // what macOS itself thinks: 1 is fine, 2 is tight, 4 is critical
+        size = sizeof level;
+        sysctlbyname("kern.memorystatus_vm_pressure_level", &level, &size, nullptr, 0);
+        out["memory"] = level >= 4 ? "very tight" : level >= 2 ? "tight" : "fine";
         out["memory_total_gb"] = gigabytes(static_cast<double>(memory), 1 << 30);
         out["memory_used_gb"] = gigabytes(pages * static_cast<double>(vm_page_size), 1 << 30);
     }

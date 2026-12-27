@@ -31,6 +31,11 @@ const char* const USAGE = R"(Usage:
   fred memory                                what Fred remembers
   fred memory show|forget NAME
   fred phone NUMBER | off                    text with Fred over iMessage, e.g. +15555550100
+  fred network                               the Freds on your other Macs
+  fred network add                           show a code for another Mac to join with
+  fred network join CODE [address]           join, using the code the other Mac shows
+  fred network remove NAME | leave
+  fred network send NAME FILE                copy a file to that Mac
   fred start | stop
   fred install | uninstall                   start at login, and put fred on your PATH
   fred connect                               let your other Claude Code sessions reach Fred
@@ -98,14 +103,14 @@ public:
         auto arg = [&](size_t i) { return i < a.size() ? a[i] : std::string(); };
         std::string cmd = arg(0);
         std::string sub = arg(1);
-        size_t most = cmd == "ask" ? 3 : cmd == "memory" ? 2 : cmd == "use" || cmd == "key" || cmd == "phone" || cmd == "check-email" ? 1 : cmd != "routine" ? 0 : sub == "add" ? 4 : 2;
+        size_t most = cmd == "ask" || cmd == "network" ? 3 : cmd == "memory" ? 2 : cmd == "use" || cmd == "key" || cmd == "phone" || cmd == "check-email" ? 1 : cmd != "routine" ? 0 : sub == "add" ? 4 : 2;
         if (sub == "--help" || sub == "-h" || (!a.empty() && a.size() - 1 > most)) {
             std::cout << USAGE;
             return sub == "--help" || sub == "-h" ? 0 : 2;
         }
         if (std::getenv("FRED_JOB") && cmd == "routine")
             throw Failure("Inside a job, use the create_routine, list_routines and remove_routine tools instead");
-        if (std::getenv("FRED_JOB") && (cmd == "ask" || cmd == "start" || cmd == "stop" || cmd == "install" || cmd == "uninstall" || cmd == "connect" || cmd == "phone" || cmd == "use" || cmd == "key"))
+        if (std::getenv("FRED_JOB") && (cmd == "ask" || cmd == "start" || cmd == "stop" || cmd == "install" || cmd == "uninstall" || cmd == "connect" || cmd == "network" || cmd == "phone" || cmd == "use" || cmd == "key"))
             throw Failure("Fred cannot use this command from inside his own job. Use subagents for parallel work");
         if (cmd == "check-email") return check_email(arg(1));
         if (cmd == "phone") return phone(arg(1));
@@ -137,6 +142,7 @@ public:
             if (arg(1).find_first_not_of("ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_") != std::string::npos) throw Failure("Give the key's name, such as GEMINI_API_KEY. You are asked for the key itself next");
             return save_key(arg(1));
         }
+        if (cmd == "network") return network(arg(1), arg(2), arg(3));
         if (cmd == "routines") return routines();
         if (cmd == "routine" && arg(1) == "add" && !arg(3).empty()) {
             json r = post("/api/routines", {{"when", arg(2)}, {"task", arg(3)}, {"cwd", folder(arg(4))}, {"via", "cli"}});
@@ -231,6 +237,44 @@ private:
     }
 
     // Runs before every email Fred sends. Exit status 2 refuses it.
+    int network(const std::string& what, const std::string& a, const std::string& b) const {
+        if (what == "add") {
+            size_t before = get("/api/network")["freds"].size();
+            std::cout << "On the other Mac, run:\n\n  fred network join " << str(post("/api/network/code", json::object()), "code") << "\n\nThe code works once, for ten minutes. Waiting for it to join, or press Control-C\n" << std::flush;
+            for (int i = 0; i < 600; ++i) {
+                std::this_thread::sleep_for(1s);
+                json n = get("/api/network");
+                if (n["freds"].size() > before) return network("", "", "");
+                if (!n.contains("code")) break;
+            }
+            throw Failure("Nobody joined. Run it again for a new code");
+        }
+        if (what == "join" && !a.empty()) {
+            std::cout << "Joined " << plain(post("/api/network/join", {{"code", a}, {"address", b}}), "joined") << "\n";
+            return 0;
+        }
+        if (what == "remove" && !a.empty()) {
+            std::cout << "Removed " << plain(post("/api/network/remove", {{"fred", a}}), "removed") << "\n";
+            return 0;
+        }
+        if (what == "send" && !b.empty()) {
+            std::cout << "Sent. It is in " << plain(post("/api/network/send", {{"fred", a}, {"path", fs::absolute(b).string()}}), "path_there") << " there\n";
+            return 0;
+        }
+        if (what == "leave") {
+            post("/api/network/leave", json::object());
+            std::cout << "This Fred is on his own again\n";
+            return 0;
+        }
+        if (!what.empty()) return std::cout << USAGE, 2;
+        json n = get("/api/network");
+        std::cout << plain(n, "name") << " (this Mac)\n";
+        for (const json& f : n["freds"])
+            std::printf("%-28s %s\n", plain(f, "name").c_str(), truthy(f, "online") ? "online" : truthy(f, "refused") ? "no longer knows this Mac" : "not answering");
+        if (n["freds"].empty()) std::cout << "No others yet. To add one, run: fred network add\n";
+        return 0;
+    }
+
     // Reads the key here because `security` cuts what it is given at a prompt to 128 characters.
     static int save_key(const std::string& name) {
         std::vector<char> typed(8192);

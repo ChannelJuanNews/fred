@@ -651,6 +651,11 @@ std::string Fred::check_engine(const std::string& name) const {
     throw BadRequest("There is no engine called \"" + clip(wanted, 40) + "\"");
 }
 
+int Fred::working() {
+    Lock lock(mutex_);
+    return static_cast<int>(std::count_if(jobs_.begin(), jobs_.end(), [](const auto& j) { return str(j.second, "status") == "running"; }));
+}
+
 json Fred::engines() {
     Lock lock(mutex_);
     json out = engine_list(config_);
