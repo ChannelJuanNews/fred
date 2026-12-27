@@ -145,8 +145,12 @@ window.heardBy = (id, kind, text) => {
                                           styleMask:NSWindowStyleMaskTitled | NSWindowStyleMaskClosable | NSWindowStyleMaskMiniaturizable | NSWindowStyleMaskResizable
                                             backing:NSBackingStoreBuffered defer:NO];
     window_.title = @"Fred";
+    window_.titleVisibility = NSWindowTitleHidden;
+    window_.titlebarAppearsTransparent = YES;
+    window_.appearance = [NSAppearance appearanceNamed:NSAppearanceNameDarkAqua];
+    window_.backgroundColor = [NSColor colorWithSRGBRed:.039 green:.063 blue:.086 alpha:1];
     window_.releasedWhenClosed = NO;
-    window_.contentMinSize = NSMakeSize(860, 640);
+    window_.contentMinSize = NSMakeSize(420, 520);
     window_.contentView = page_;
     [window_ center];
     window_.frameAutosaveName = @"Fred";

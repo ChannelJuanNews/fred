@@ -59,7 +59,8 @@ public:
     json admin_result(const std::string& job_id, int number);
 
     // Conversation with the owner, by voice or text: one ongoing job, renewed after a long silence.
-    json talk(const std::string& message, const std::string& via);
+    // Goes on with the conversation `id`, or a "new" one, or with neither the latest if it is recent
+    json talk(const std::string& message, const std::string& via, const std::string& id = "", const std::string& engine = "");
 
     // Texts to the owner, collected and sent by fred-texts.
     json text_owner(const std::string& job_id, const std::string& message);

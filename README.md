@@ -35,11 +35,13 @@ fred phone +15555550100                                 # text with him over iMe
 fred connect                                            # let Claude Code sessions give him jobs
 ```
 
+Or use the window: chats and jobs are on the left, and the open one fills the middle. **Run as a job** lets you pick the folder Fred works in.
+
 `fred help` lists every command.
 
 ## More than one Mac
 
-Set Fred up on each Mac, then join them once. In the window, choose **Add another Mac**, or:
+Set Fred up on each Mac, then join them once. In the window, open the menu at the top left and choose **Add another Mac**, or:
 
 ```sh
 fred network add                    # on one Mac: shows a code

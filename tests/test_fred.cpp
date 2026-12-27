@@ -462,7 +462,15 @@ static void talk(Server& s) {
     std::string a = s.ask("SLOW a"), b = s.ask("SLOW b");
     s.until(a, "running");
     s.until(b, "running");
-    CHECK(str(s.post("/api/talk", {{"message", "Out loud"}}), "id") == "F-1");
+    json typed = s.post("/api/talk", {{"message", "A separate matter"}, {"id", "new"}, {"typed", true}}); // a chat of its own
+    std::string chat_id = str(typed, "id");
+    CHECK(chat_id != "F-1" && str(typed, "title") == "A separate matter");
+    CHECK(str(parsed(s.until(chat_id, "done")), "prompt").find("typing") != std::string::npos);
+    CHECK(s.post("/api/talk", {{"message", "More on it"}, {"id", chat_id}, {"typed", true}})["turns"].size() == 2);
+    CHECK(!str(s.post("/api/talk", {{"message", "x"}, {"id", a}}), "error").empty() && !str(s.post("/api/talk", {{"message", "x"}, {"id", "new"}, {"engine", "nope"}}), "error").empty());
+    std::this_thread::sleep_for(100ms);
+    s.until(chat_id, "done");
+    CHECK(str(s.post("/api/talk", {{"message", "Out loud"}, {"id", "F-1"}}), "id") == "F-1");
     std::this_thread::sleep_for(100ms);
     job = s.until("F-1", "done");
     CHECK(job["turns"].size() == before + 4 && str(parsed(job), "prompt").find("speaking") != std::string::npos);

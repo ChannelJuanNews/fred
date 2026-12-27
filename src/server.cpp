@@ -205,7 +205,10 @@ void routes(httplib::Server& http, Fred& fred, Mcp& mcp, const Config& config) {
     http.Get("/api/engines", [&](const Request&, Response& res) { send(res, 200, fred.engines()); });
     http.Post("/api/engine", [&](const Request& req, Response& res) { send(res, 200, fred.use_engine(str(body(req), "engine"))); });
 
-    http.Post("/api/talk", [&](const Request& req, Response& res) { send(res, 200, fred.talk(str(body(req), "message"), "voice")); });
+    http.Post("/api/talk", [&](const Request& req, Response& res) { 
+        json b = body(req);
+        send(res, 200, fred.talk(str(b, "message"), truthy(b, "typed") ? "chat" : "voice", str(b, "id"), str(b, "engine")));
+    });
     http.Post("/api/texts", [&](const Request& req, Response& res) { send(res, 200, slice(fred.talk(str(body(req), "message"), "text"), {"id"})); });
     http.Post("/api/texts/next", [&](const Request&, Response& res) { send(res, 200, fred.next_text()); });
     http.Get("/api/texts/status", [&](const Request&, Response& res) { send(res, 200, fred.texting()); });
