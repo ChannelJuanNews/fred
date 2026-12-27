@@ -714,6 +714,12 @@ static void deleting(Server& s) {
     CHECK(!fs::exists(TMP / "data/jobs" / (f + ".json")) && s.get("/api/state")["jobs"].size() == 1);
     CHECK(str(s.post("/api/jobs/" + e + "/delete"), "deleted") == e && there(kept));
 
+    // From the command line, but not by a job
+    std::string h = s.ask("From a terminal"), command = "'" + (BUILD / "fred").string() + "' delete " + h + " >/dev/null 2>&1";
+    s.until(h, "done");
+    CHECK(std::system(("FRED_JOB=F-1 " + command).c_str()) != 0 && fs::exists(TMP / "data/jobs" / (h + ".json")));
+    CHECK(std::system(command.c_str()) == 0 && !fs::exists(TMP / "data/jobs" / (h + ".json")));
+
     // What a deleted routine run cost still counts
     std::string routine = str(s.post("/api/routines", {{"title", "Costly"}, {"task", "Spend"}, {"when", "0 0 1 1 *"}}), "id");
     std::string g = str(s.post("/api/routines/" + routine + "/run"), "id");

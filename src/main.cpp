@@ -104,14 +104,14 @@ public:
         auto arg = [&](size_t i) { return i < a.size() ? a[i] : std::string(); };
         std::string cmd = arg(0);
         std::string sub = arg(1);
-        size_t most = cmd == "ask" || cmd == "network" ? 3 : cmd == "memory" ? 2 : cmd == "use" || cmd == "key" || cmd == "phone" || cmd == "check-email" ? 1 : cmd != "routine" ? 0 : sub == "add" ? 4 : 2;
+        size_t most = cmd == "ask" || cmd == "network" ? 3 : cmd == "memory" ? 2 : cmd == "use" || cmd == "key" || cmd == "phone" || cmd == "delete" || cmd == "check-email" ? 1 : cmd != "routine" ? 0 : sub == "add" ? 4 : 2;
         if (sub == "--help" || sub == "-h" || (!a.empty() && a.size() - 1 > most)) {
             std::cout << USAGE;
             return sub == "--help" || sub == "-h" ? 0 : 2;
         }
         if (std::getenv("FRED_JOB") && cmd == "routine")
             throw Failure("Inside a job, use the create_routine, list_routines and remove_routine tools instead");
-        if (std::getenv("FRED_JOB") && (cmd == "ask" || cmd == "start" || cmd == "stop" || cmd == "install" || cmd == "uninstall" || cmd == "connect" || cmd == "network" || cmd == "phone" || cmd == "use" || cmd == "key"))
+        if (std::getenv("FRED_JOB") && (cmd == "ask" || cmd == "delete" || cmd == "start" || cmd == "stop" || cmd == "install" || cmd == "uninstall" || cmd == "connect" || cmd == "network" || cmd == "phone" || cmd == "use" || cmd == "key"))
             throw Failure("Fred cannot use this command from inside his own job. Use subagents for parallel work");
         if (cmd == "check-email") return check_email(arg(1));
         if (cmd == "phone") return phone(arg(1));
